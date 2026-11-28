@@ -39,6 +39,18 @@ export const TRACK_CFG = {
 export const MSX_CFG = {
   jumpPeakMeters: 1.7, // ROM peak = 11 px on a 16 px tall penguin; scaled to Penta's 1.68 m
   boostTicks: 600, // capsule turbo: speedVal may drop to 4 (E160) for 10 s
+  // Yellow heart (ROM 03:B35E / 02:929F): 0x0400 ticks of "star" power. In the ROM it only protects against enemy objects
+  // (01:7170/726B/73CB/759F/767D); Stage 1 craters, cracks, holes and crevasses never read E1F1, so it does NOT protect
+  // against them. Set true to make the yellow heart shield Penta from those Stage 1 hazards as well (not ROM-faithful).
+  yellowTicks: 1024,
+  yellowShield: false,
+  // Cyan heart flight (ROM 03:B331 / 02:9EAD): E1F4 = 0x0400 ticks; Penta starts 32 px above the road, flap ceiling 80 px,
+  // the jump key flaps (table 02:9C74), otherwise he sinks 1 px/tick and lands at 0. Craters still hit at <= 8 px.
+  cyanTicks: 1024,
+  cyanStartPx: 32,
+  cyanCeilPx: 80,
+  cyanCraterPx: 8,
+  cyanMetersPerPx: 0.05, // model units per ROM pixel (start 1.6, ceiling 4.0)
 };
 
 export const STEER_CFG = {
@@ -58,6 +70,16 @@ export const CAMERA_CFG = {
   follow: 6.5,
   followX: 0.45, // camera X follows Penta's X by this factor (was 0.72) so the far road edge still clears the corner at the lane limit
   lookX: 0.55, // look-at X factor (was 0.85)
+};
+
+/** PAM-36c: finish/celebration framing — a little further back than the follow cam,
+ *  looking at the platform so the whole top, both statues and Penta sit under the
+ *  desktop results panel. Gameplay CAMERA_CFG is unchanged. */
+export const CELEBRATE_CAM = {
+  height: 5.5,
+  back: 12.2,
+  lookAhead: 2.4,
+  lookHeight: 1.55,
 };
 
 /**

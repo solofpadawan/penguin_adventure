@@ -421,7 +421,6 @@ body.idle #bar { opacity: 0; pointer-events: none; }
 #bar button.on { background: #38d; color: #fff; }
 #bar button.muted { color: #f86; border-color: #a54; }
 #bar button:disabled { opacity: 0.4; cursor: default; }
-#bar button[hidden] { display: none !important; }
 #bar .lbl, #bar .hint { color: #579; padding: 0 4px; }
 #bar .lbl { padding-left: 6px; }
 #bar .sep { width: 1px; align-self: stretch; background: #235; margin: 0 2px; }
@@ -459,3 +458,12 @@ html.penguintouch-port #topbar .value { font-size: 13px; }
 html.penguintouch-port #topbar .value.small { font-size: 9px; min-width: 6ch; }
 html.penguintouch-port .gauge { width: 52px; height: 8px; }
 html.penguintouch-port #stage-tag { font-size: 9px; top: 48px; }
+
+/* PAM-32: desktop only — raise the result panel so Penta's face stays visible below it.
+   The portrait/touch layout and the max-width: 900px mobile panel metrics stay exactly as they were. */
+@media (min-width: 901px) {
+  html:not(.penguintouch-port) #overlay {
+    align-items: flex-start;
+    padding-top: max(64px, 8vh);
+  }
+}

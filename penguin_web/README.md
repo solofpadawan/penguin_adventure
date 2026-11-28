@@ -2,9 +2,6 @@
 
 Protótipo HTML5 / Three.js da **Trilha da Floresta**, a primeira fase do Penguin Adventure (MSX, Konami 1986).
 
-> Notas de desenvolvimento desta pasta. O guia do repositório público está no [README da raiz](../README.md).
-> A faixa **ORIGINAL** (PSG da Konami: `stage1_psg.ogg`, `stage1_psg.mp3`, `stage1_psg_regs.bin`) **não vai no git**. Com `stage1.psg.available: false` em `assets/audio/manifest.json` o jogo não pede esses arquivos e esconde o botão. **REMASTER** e **REALISTA** continuam aqui.
-
 Pasta estática, pronta para o Apache / XAMPP: copie `penguin_web/` para o `htdocs` e abra:
 
 ```
@@ -142,6 +139,11 @@ início, segue o mudo do botão SOM / tecla M, e nunca toca durante o pré-aquec
 - Cache: `.htaccess` (Cache-Control no-cache para html/js/json/css) + import map com `?v=<build>` em todos os módulos
   (gerado por `tools/stamp_version.py`; rode antes de empacotar).
 
+## PAM-28 — coração 3D no lugar da cápsula (28/11/2026)
+- O power-up de DIST 510 e 300 é um **coração-balão 3D** (forma inflada, sem faces planas, material brilhante com clearcoat e ponta lisa, sem nozinho), no tamanho do sprite MSX (`HEART_SCALE`, cerca de metade da largura do Penta). Gira devagar no eixo vertical (uma volta a cada 2,5 s).
+- Movimento fiel ao ROM `03:BB2B`: nasce na borda oposta à do Penta (X=0xE8 se ele está à esquerda do centro, senão X=0x08), atravessa a 1 px a cada 2 ticks, com o bob `03:B5C1`. Permanece na mesma linha de profundidade do Penta, um pouco à frente (`HEART_DEPTH` ≈ 0,7 m), como o sprite na linha fixa da tela no MSX. Só sai quando termina de cruzar (X<0x08 ou X≥0xE9).
+- Coleta só com sobreposição 3D real (x, y e z) entre o corpo do Penta e o mesh, com folga pequena, ao pular alinhado. Cores MSX na ordem `03:BBD2`, só trocam ao aterrissar (`03:BBD6`): magenta 0D → verde 03 → ciano 07 → amarelo 0A. Turbo e sons iguais (`0x26`).
+
 ## PAM-27b — lead do REMASTER trocado para synth do Mega Drive (28/11/2026)
 - O lead do REMASTER (FM1) e o eco/dobra (FM2 / FM6) passaram do timbre de metals (brass) para um **synth lead clássico de Mega Drive**
   (algoritmo 5, um modulador com feedback 4 entrando em três portadoras levemente desafinadas, ataque rápido e som contínuo, no estilo
@@ -201,3 +203,119 @@ Depois da queda e do quique, o Penta fica deitado de costas, imóvel (corpo, cab
 
 ## Preview social
 A página traz as tags Open Graph / Twitter (mesmo molde do Moo Mesa / Moonwalker) apontando para `https://fliperama3d.com.br/penguin_web/`, com a imagem `img/thumb.png` (1200×630).
+
+## PAM-29 — Coração amarelo (poder, ROM 03:B35E / 02:929F)
+
+Coração amarelo (cor 0A, `E0C0 = 4`): `E1F1 = 1` e `E1F2 = 0x0400` (**1024 ticks ≈ 17,1 s**), som `0x28` e depois a música de
+invencibilidade (na ROM o jingle `0x5C`; no remake a faixa Suno do Saulo, *Level Up Now*, a mesma nos três modos de música).
+A faixa (~22,4 s úteis, loop do corpo em 7,22–22,41 s com crossfade de 120 ms) cobre o poder sem repetir; se um dia durar mais,
+o loop entra sozinho. No fim ela some em 0,25 s (não corta) e a música da fase recomeça (`02:9493`). **Sem pontos e sem mudar
+velocidade/física**. Durante o poder Penta tem as partes escuras em arco-íris (a ROM grava `contador & 15`, F…0, nos sprites
+pretos `EE83/EE87/EE8B/EE8F` a cada tick — aqui um tom suave + brilho, sem as estrelinhas). Nos últimos `0x80` ticks toca o bip `0x1B`
+a cada 16 ticks. Os ficheiros `assets/audio/yellow_invincible.{ogg,mp3}` não vão no espelho público até o Saulo autorizar;
+sem eles o poder segue (arco-íris, bips, parar/voltar a música da fase), só sem a faixa de invencibilidade.
+Na ROM o poder só protege contra **inimigos** (`01:7170/726B/73CB/759F/767D`: o inimigo morre, `0x1A`, +300); as crateras, rachaduras,
+buracos e fendas da Fase 1 **não** leem `E1F1`, então no remake o amarelo também não os evita (`MSX_CFG.yellowShield = true`
+liga o escudo, fora da ROM). Enquanto o poder está ativo a troca de cor ao pousar pula ciano/amarelo (`03:BBD6`).
+Teste: `__game.giveYellow()`, `__game.spawnHeart(3)` (0 magenta · 1 verde · 2 ciano · 3 amarelo), `__game.yellow`.
+
+## PAM-30 — Coração azul / ciano (voo, ROM 03:B331 / 02:9EAD / 02:9FC9)
+
+Coração ciano (cor 03, `E0C0 = 3`): `E203 = 0x0F`, `E1F0 = 1`, timer `E1F4 = 0x0400` (**1024 ticks ≈ 17,1 s**), `E204 = 0x70`
+(Penta 32 px acima da pista), duas sprites cinza 16×16 (padrões `0x70/0x74`) 29 px abaixo dele formam a **nuvenzinha**; sons `0x28` e
+depois a música de invencibilidade (`0x5C`, no remake a faixa do Saulo, a mesma do amarelo). **Sem pontos e sem mudar a velocidade.**
+- **Voo**: a tecla de pulo *bate asas* (tabela `02:9C74`: −4,−3,−3,−2,−2,−1,−1,−1,+1,+2,+3,+4 px a cada 4 ticks, depois cai 1 px/tick);
+  teto 80 px; sem bater asas ele sobe um pouco (−17 px) e pousa em ~1,4 s. Se tocar a pista (Y ≥ 0x91) o voo acaba.
+  A direção e a velocidade são as da corrida normal (`02:A84B/A87A`). A cada batida troca a cor do coração (ciano/amarelo pulados durante o poder).
+- **Imune** a rachaduras, buracos secretos e fendas (`01:7205/72C4/7317` exigem `E203 == 0`); só as **crateras** ainda pegam se ele estiver a ≤ 8 px da pista.
+- **Pose**: em cima da nuvem o Penta fica parado (sem andar/balançar), só **se inclina para o lado em que ele vai** (quadros MSX 0 reto / 1 esq. / 2 dir.).
+- **Fim**: ao zerar o timer (ou na linha de chegada) a nuvem some, a música da fase volta (`02:9493`) e ele desce 3 px/tick (`E203 = 0x11`)
+  com o som `0x20` ao tocar o chão. Nos últimos `0x80` ticks toca o bip `0x1B` a cada 16 ticks.
+- Escala: 0,05 unidades de modelo por pixel da ROM (inicia a 1,6 · teto 4,0). Teste: `__game.giveCyan()`, `__game.cyan`, `__game.setCyan({px, ticks})`.
+
+## PAM-31 — Peça de chegada MSX: plataforma + 2 estátuas de gelo (ROM `E0A5 = 2`, `06:661A`)
+
+A chegada (DIST 0) deixou de ser o arco com faixa: agora é a peça da cena final do MSX — **uma plataforma hexagonal baixa** (topo branco,
+borda azul, base vermelha) com **duas estátuas de pinguim alado** de gelo (azul-claro, brilho/realces brancos, bico, olho preto, asas grandes
+varridas para trás), de frente uma para a outra; o Penta para no meio, entre elas. `js/GoalPlatform.js`: **uma só estátua** é modelada
+(`makeStatue`, material `MeshPhysicalMaterial` com clearcoat/ior de gelo) e a segunda é um **clone espelhado** (`scale.x = -1`) que
+compartilha geometria e material. A lógica de fim de fase foi mantida (ROM: ao chegar em DIST 0 `06:661A` grava `E0A5 = 2`, cancela o
+voo ciano e o jogo para a corrida, toca a fanfarra `0x86/0xB0`, soma o bônus de tempo e mostra o resultado): o Penta ainda desacelera
+em 80 ticks e comemora — só que agora o percurso é ajustado (`G.clearScale`) para ele parar exatamente no centro da plataforma
+(9,5 m depois da linha), subindo a rampa de 0,26 m e centralizando em x.
+
+## PAM-32 — Comemoração de frente para a câmera (chegada)
+
+No quadro de chegada do MSX o Penta está no meio da plataforma, **de frente para o jogador** (peito e bico visíveis). Não há no ROM
+uma animação de comemoração em loop óbvia (a rotina em `00:5212` só carrega os tiles da peça de chegada; o still mostra ele parado).
+No remake, depois de deslizar e parar no centro (80 ticks), ele **vira suavemente 180°** (48 ticks, ease) para ficar de frente para a
+câmera e entra numa comemoração em loop: nadadeiras levantadas batendo juntas, pulinhos baixos (~0,2 m), cabecinha acompanhando o ritmo
+e o bico aberto, olhos abertos e alegres. O painel “FASE CONCLUÍDA!” aparece no tick 136 (depois da virada). No **desktop** o painel
+sobe (para o rosto do Penta ficar visível embaixo); no **celular** (layout retrato/toque e o `@media (max-width: 900px)`) o painel
+permanece exatamente no centro, e a câmera de fim de fase não muda.
+
+## PAM-33 — Estátuas e plataforma de mármore
+
+- `js/GoalPlatform.js` refeito: as duas estátuas do pinguim alado e a plataforma hexagonal agora são de mármore polido (cinza claro, veios cinza escuros e veios finos dourados/marrons, verniz `clearcoat`).
+- Textura de mármore 100% procedural (canvas 512² com ruído fbm/ridged, periódica) aplicada por mapeamento triplanar no espaço do objeto (sem UVs) via `onBeforeCompile` em `MeshPhysicalMaterial`. Sem assets externos.
+- Estátua (UM modelo só, a segunda é um clone espelhado `scale.x = -1`): pinguim gordinho sentado, cabeça redonda, olhos em fenda sob sobrancelha pesada, bico largo de pato levemente aberto, "V" dourado na barriga, nadadeiras curtas, pés grandes de dedos grossos sobre base baixa e um leque de penas curvas em camadas atrás/acima do corpo.
+- Plataforma sem o topo branco/borda azul: tudo mármore. Fluxo de fase concluída, celebração de frente e posição dos painéis inalterados.
+
+### PAM-33b — refinamento pela imagem de referência
+
+- Asa refeita: UMA asa grande atrás das costas feita de lajes grossas de pedra esculpida (bordas arredondadas): meia-lua principal, primárias curvas em arco sobre a cabeça e penas arredondadas/recortadas empilhadas na borda de trás.
+- Sem "V" dourado: a barriga tem apenas um babador/colar em relevo sutil no mesmo mármore. Olhos viram duas fendas verticais pequenas, sobrancelha menos pontuda.
+- Mármore mais suave: base cinza-esbranquiçada, veios cinza finos, fios dourado-amarronzados raros e nuvens cinzas discretas; polido sem aspecto de cromo (roughness 0.3, clearcoat 0.45, envMapIntensity 0.42).
+
+## PAM-34 — Estátuas = modelo GLB do Saulo (mármore, pinguim alado)
+
+- `assets/models/winged_penguin_statue.glb` (≈1,7 MB): o modelo `statue_saulo_v2.glb` (Tripo, 1,48 M triângulos, 45 MB) **sem alterar a forma** (sem corte de cauda, sem espelhar asa — já estava limpo e simétrico), só girado 180° para olhar para +z, base em y=0 e altura 3,7. Simplificado (quadric edge collapse que preserva UV) para **120 000 triângulos**, texturas 2048² em **webp** (cor, normal, metal/rugosidade), geometria comprimida com **meshopt**. O original de 45 MB fica fora do repositório/deploy.
+- Decoder meshopt empacotado localmente em `vendor/meshopt_decoder.module.js` (MIT, sem CDN); `GLTFLoader.setMeshoptDecoder`.
+- `js/GoalPlatform.js`: o GLB é carregado UMA vez (`loadStatueModel`), a estátua da esquerda é o objeto e a da direita um clone espelhado (`scale.x = -1`, geometria e materiais compartilhados) — as duas se olham. Material `MeshPhysicalMaterial` com os mapas do modelo (rugosidade ≈ 0,17 = polido) + leve realce de tons médios para a luz do jogo. A estátua procedural (`makeStatue`) ficou só como fallback se o GLB falhar.
+- Mármore da plataforma reajustado ao modelo: cinza mais frio e veios escuros finos em forma de rachadura. Fluxo de fase concluída, celebração de frente do Penta e painéis inalterados.
+
+## PAM-35 — nova trilha REALISTA (Saulo, "Run With Me")
+
+- A faixa **REALISTA** (`suno`, o padrão da barra ORIGINAL | REMASTER | REALISTA) passou a ser a nova música do Saulo,
+  `work/incoming/stage1_music_saulo.mp3` (Suno, "Run With Me", https://suno.com/song/5b9404c4-776b-4cc0-ac93-196685336644).
+  Os ficheiros do jogo continuam `assets/audio/stage1_suno.ogg` (Vorbis q6) / `.mp3` (LAME V2), então o carregamento, a
+  preferência `penguin-audio-track-v2` e a troca de faixa não mudam. ORIGINAL (PSG) e REMASTER (FM) ficam iguais.
+- Análise: o áudio está a **129,2 bpm** (o metadado do Suno diz 140, mas o pulso é o mesmo da faixa anterior). Intro
+  mais quieta nos primeiros ~4 s, depois um corpo que se repete a cada **80 batidas (20 compassos, 36,933 s)**; a
+  similaridade de croma no ponto de emenda é 0,97. Loop **8,022 s → 44,955 s** (alinhado pelo envelope de ataques,
+  +13,1 ms), com crossfade equal-power de 120 ms embutido no fim, +256 amostras de folga para o Web Audio. O fade final
+  da faixa original (~107–114 s) foi cortado. 1.982.784 amostras @ 44,1 kHz, **−14,0 LUFS**, true peak **−1,5 dBTP**.
+  Pontos em `manifest.json` → `stage1.suno`.
+- Os binários `stage1_suno.{ogg,mp3}` (como os do coração amarelo) estão no `.gitignore` e **não** vão no espelho
+  público (`gh_export`) até o Saulo autorizar; no checkout público a opção REALISTA cai no ORIGINAL. O zip de deploy
+  do Saulo-PC inclui as faixas. O mp3 original fica só em `work/incoming/`.
+- A lógica de música não mudou: no poder amarelo/ciano a BGM para (`bgm('stop')`) e entra a faixa de invencibilidade
+  (`AudioEngine.playPower`); no fim ela some em 0,25 s e a BGM recomeça do início. No GOAL a BGM para e toca a fanfarra
+  (`sfx('clear')`).
+
+## PAM-36 — plataforma de chegada no tamanho do MSX
+
+- A plataforma hexagonal era uma praça grande (14,8 × 9,2 m). Agora é uma faixa baixa e larga, só um pouco maior do que as
+  duas bases das estátuas com o Penta no meio, como na tela de chegada do MSX: **9,9 × 3,6 m** por fora, topo 8,6 × 2,7 m,
+  altura 0,42 m, com três degraus de mármore bem visíveis (cerca de o dobro da altura inicial) (o de cima mais claro, os de baixo um pouco mais escuros — as faixas
+  branca/azul/vermelha do MSX, no mesmo material).
+- As estátuas (GLB, altura 3,7 ≈ **1,56×** o Penta, dentro do intervalo 1,5–1,8×) ficam bem mais perto: `statueX` 3,05,
+  com cerca de uma largura do Penta de chão de cada lado. Continuam viradas uma para a outra (inclinação ~50°) para o
+  rosto permanecer visível. O Penta ainda para no centro, vira e comemora.
+- `centerOffset` 6,5 m (antes 9,5) para a frente da plataforma menor cair no mesmo lugar da abordagem; o Penta aterra no
+  topo (sem flutuar). A rampa de `goalLift` usa a superfície de cima.
+
+## PAM-36c — Penta no meio da plataforma; câmera da comemoração um pouco mais longe
+
+- O deslizamento de 80 ticks da chegada agora interpola **exactamente** até o ponto de parada
+  (`G.clearStartS` → `G.clearStopS`), em vez de uma soma aproximada de 40 ticks que deixava o
+  Penta um pouco à frente do centro, no lábio da frente da plataforma rasa.
+- `GOAL_PLATFORM.stopBias` (0,18 m) puxa o ponto de parada um pouco para trás do centro
+  geométrico, na direção das estátuas, para ele ler como estando no meio (frente-fundo e
+  esquerda-direita) na câmera que olha a estrada, com uma faixa visível de mármore à frente
+  dos pés. `goalLift` continua a sentá-lo no topo de 0,42 m (sem flutuar nem afundar).
+  `G.x *= 0.95` continua a centrar na lateral.
+- No **desktop** a câmera da comemoração afasta-se um pouco (`CELEBRATE_CAM`: back 8,8 → 12,2,
+  altura 4,8 → 5,5) e passa a olhar para a plataforma (em vez de 22 m à frente), para a
+  plataforma inteira, as duas estátuas e o Penta caberem folgados abaixo do painel elevado.
+  No **celular / retrato** a enquadramento da follow-cam não muda (o painel continua centrado).

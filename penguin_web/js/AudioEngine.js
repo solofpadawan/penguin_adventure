@@ -8,6 +8,7 @@
 //   AudioEngine.load(baseUrl?)  -> Promise
 //   AudioEngine.unlock()        -> Promise  (also called automatically)
 //   AudioEngine.play()          // start (or resume) from the beginning
+//   AudioEngine.playPower() / stopPower(fadeSec=0.25)  yellow-heart music (same in every mode; no-op if the files are missing)
 //   AudioEngine.setTrack('psg'|'fm'|'suno')
 //   AudioEngine.setMuted(boolean)
 //   AudioEngine.toggleMuted()
@@ -20,12 +21,6 @@
 // 'fm' (REMASTER) is the Mega Drive YM2612 + SN76489 version (synth lead, alg 5); it shares the PSG loop (22.4 s -> 71.967 s).
 // A saved 'remaster' maps to 'fm'; a saved 'mod' (old tracker version) falls back to 'suno'.
 // Mute persisted as 'penguin-audio-muted'.
-//
-// The original Konami PSG files (stage1_psg.ogg / .mp3 / stage1_psg_regs.bin) are not in the
-// public tree. manifest stage1.psg.available === false skips them entirely (no request, no
-// console error) and the ORIGINAL button stays hidden. Set available to true only where those
-// files have been dropped in locally; a failed fetch still resolves to "absent" instead of
-// rejecting the FM / Suno load.
 
 (function (global) {
   const DEFAULT_MANIFEST = 'assets/audio/manifest.json';
@@ -66,6 +61,11 @@
     muteGain: null,
     buffers: { psg: null, fm: null, suno: null },
     loops: { psg: null, fm: null, suno: null }, // per-track { start, end, total }
+    powerBuf: null,   // yellow-heart invincibility (Saulo's Suno track); null = fallback, no overlay
+    powerMeta: null,
+    powerSource: null,
+    powerGain: null,
+    powerPlaying: false,
     manifest: null,
     loopStart: 22.4,
     loopEnd: 71.9666666667,
@@ -138,6 +138,15 @@
     raf = global.requestAnimationFrame(poll);
   }
 
+  function cacheBust(url) {
+    if (!url) return url;
+    const v = (global.document && document.querySelector('meta[name="build"]') || {}).content;
+    if (!v) return url;
+    const u = new URL(url, global.location ? global.location.href : 'http://local/');
+    u.searchParams.set('v', v);
+    return u.href;
+  }
+
   function resolveUrl(base, rel) {
     if (!rel) return rel;
     if (/^https?:/i.test(rel) || rel.startsWith('/') || rel.startsWith('.')) {
@@ -152,7 +161,7 @@
     for (const url of urls) {
       if (!url) continue;
       try {
-        const res = await fetch(url, { cache: 'force-cache' });
+        const res = await fetch(cacheBust(url), { cache: 'force-cache' });
         if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
         const raw = await res.arrayBuffer();
         const buf = await new Promise((ok, no) => {
@@ -203,6 +212,19 @@
     return buf;
   }
 
+
+  // Crop only trailing encoder padding so the authored loopStart/loopEnd stay lined up.
+  function trimPowerTail(buf, expectedSamples) {
+    if (!buf || !expectedSamples || buf.length <= expectedSamples) return buf;
+    const extra = buf.length - expectedSamples;
+    if (extra >= expectedSamples * 0.02) return buf;
+    const out = ctx().createBuffer(buf.numberOfChannels, expectedSamples, buf.sampleRate);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      out.getChannelData(ch).set(buf.getChannelData(ch).subarray(0, expectedSamples));
+    }
+    return out;
+  }
+
   async function load(opts) {
     if (state.ready) return state;
     if (state.loading) return state.loading;
@@ -212,7 +234,7 @@
       armUnlock();
       const base = opts.base || (global.location ? global.location.href : '');
       const manUrl = opts.manifest || resolveUrl(base, DEFAULT_MANIFEST);
-      const res = await fetch(manUrl, { cache: 'force-cache' });
+      const res = await fetch(cacheBust(manUrl), { cache: 'force-cache' });
       if (!res.ok) throw new Error('Audio manifest missing: ' + manUrl);
       const man = await res.json();
       state.manifest = man;
@@ -220,7 +242,8 @@
       state.loopStart = s1.loopStartSec;
       state.loopEnd = s1.loopEndSec;
       const psgMeta = s1.psg || {};
-      // Explicit false: the public build has no Konami PSG files. Do not touch the network.
+      // available === false: public checkout has no Konami PSG — skip the request.
+      // If the flag is absent (Saulo-PC), try to load and treat a 404 as "not present".
       const psgOff = psgMeta.available === false;
       const psgTry = psgOff ? [] : [
         resolveUrl(manUrl, 'stage1_psg.ogg'),
@@ -243,7 +266,7 @@
         su.mp3 && resolveUrl(base, su.mp3),
       ];
       const [psg, fm, suno] = await Promise.all([
-        psgOff ? Promise.resolve(null) : fetchBuffer(c, psgTry, s1.totalSamples).catch(() => null),
+        psgOff ? Promise.resolve(null) : fetchBuffer(c, psgTry, s1.totalSamples).catch((e) => { console.warn('[audio] psg', e); return null; }),
         fetchBuffer(c, fmTry, fmI.totalSamples || 0).catch((e) => { console.warn('[audio] fm', e); return null; }),
         fetchBuffer(c, sunoTry, su.totalSamples || 0).catch((e) => { console.warn('[audio] suno', e); return null; }),
       ]);
@@ -257,7 +280,29 @@
       state.loops.psg = psg ? { start: state.loopStart, end: state.loopEnd } : null;
       state.loops.fm = fm ? { start: fmI.loopStartSec != null ? fmI.loopStartSec : state.loopStart, end: Math.min(fmI.loopEndSec != null ? fmI.loopEndSec : state.loopEnd, fm.duration) } : null;
       state.loops.suno = suno ? { start: su.loopStartSec, end: Math.min(su.loopEndSec, suno.duration) } : null;
+      // If the preferred track (default REALISTA / suno) is missing, fall through to FM then PSG.
       if (!state.buffers[state.track]) state.track = suno ? 'suno' : (fm ? 'fm' : (psg ? 'psg' : 'suno'));
+      // Yellow-heart invincibility music (same track in every mode). Missing files are a no-op
+      // so a checkout without the gitignored binaries still runs.
+      const yi = man.yellowInvincible || {};
+      const yiTry = [
+        resolveUrl(manUrl, 'yellow_invincible.ogg'),
+        resolveUrl(manUrl, 'yellow_invincible.mp3'),
+        yi.ogg && resolveUrl(base, yi.ogg),
+        yi.mp3 && resolveUrl(base, yi.mp3),
+      ];
+      try {
+        const raw = await fetchBuffer(c, yiTry, 0); // no generic trim: head is intentionally quiet
+        state.powerBuf = trimPowerTail(raw, yi.totalSamples || 0);
+        state.powerMeta = {
+          loopStart: yi.loopStartSec || 0,
+          loopEnd: Math.min(yi.loopEndSec || (state.powerBuf.duration), state.powerBuf.duration),
+        };
+      } catch (e) {
+        console.warn('[audio] yellow invincible track missing — power-up will play without its music', e);
+        state.powerBuf = null;
+        state.powerMeta = null;
+      }
       state.ready = true;
       emit('ready', api);
       return state;
@@ -373,7 +418,7 @@
 
   function setTrack(mode) {
     let next = normTrack(mode);
-    // Missing optional track (no local PSG files): stay where we are. Do not throw.
+    // Missing optional track: stay where we are (do not jump to a missing PSG).
     if (state.ready && !trackLoaded(next)) return state.track;
     if (next === state.track) return next;
     const t = state.ctx ? state.ctx.currentTime : 0;
@@ -387,6 +432,62 @@
     }
     emit('track', next);
     return next;
+  }
+
+  function stopPowerSource(at, fade) {
+    if (!state.powerSource) { state.powerPlaying = false; return; }
+    const t = at != null ? at : (state.ctx ? state.ctx.currentTime : 0);
+    try {
+      if (state.powerGain && fade > 0) {
+        state.powerGain.gain.cancelScheduledValues(t);
+        state.powerGain.gain.setValueAtTime(state.powerGain.gain.value, t);
+        state.powerGain.gain.linearRampToValueAtTime(0, t + fade);
+        state.powerSource.stop(t + fade + 0.02);
+      } else {
+        state.powerSource.stop(t);
+      }
+    } catch (e) { /* already stopped */ }
+    state.powerSource = null;
+    state.powerGain = null;
+    state.powerPlaying = false;
+  }
+
+  /** Play the yellow-heart track (all music modes). Loops the baked body seam if it outlasts one playthrough. */
+  function playPower() {
+    if (!state.powerBuf) return false;
+    const c = ctx();
+    unlock();
+    const t = c.currentTime;
+    stopPowerSource(t, 0.04);
+    const src = c.createBufferSource();
+    src.buffer = state.powerBuf;
+    src.loop = true;
+    const L = state.powerMeta || { loopStart: 0, loopEnd: state.powerBuf.duration };
+    src.loopStart = L.loopStart;
+    src.loopEnd = Math.min(L.loopEnd, state.powerBuf.duration);
+    const g = c.createGain();
+    g.gain.setValueAtTime(1, t);
+    src.connect(g);
+    g.connect(state.muteGain);
+    src.start(t);
+    state.powerSource = src;
+    state.powerGain = g;
+    state.powerPlaying = true;
+    src.onended = function () {
+      if (state.powerSource === src) {
+        state.powerSource = null;
+        state.powerGain = null;
+        state.powerPlaying = false;
+      }
+    };
+    return true;
+  }
+
+  /** Fade the invincibility track out (default 0.25 s) instead of cutting it. */
+  function stopPower(fade) {
+    if (!state.ctx || !state.powerSource) { state.powerPlaying = false; return; }
+    const sec = fade == null ? 0.25 : Math.max(0, fade);
+    stopPowerSource(state.ctx.currentTime, sec);
   }
 
   function setMuted(m) {
@@ -405,6 +506,7 @@
 
   const api = {
     load, unlock, play, stop, seek, setTrack, setMuted,
+    playPower, stopPower,
     toggleMuted() { return setMuted(!state.muted); },
     toggleTrack() {
       const avail = TRACKS.filter(trackLoaded);
@@ -413,7 +515,7 @@
       return setTrack(avail[(i + 1) % avail.length]);
     },
     tracks: TRACKS,
-    /** True once that soundtrack decoded. False while loading, or when the optional PSG files are absent. */
+    /** True once that soundtrack decoded. False while loading, or when the optional files are absent. */
     has(track) { return state.ready && trackLoaded(normTrack(track)); },
     position,
     on(kind, fn) { (listeners[kind] || (listeners[kind] = [])).push(fn); return () => {
@@ -425,6 +527,8 @@
     get mode() { return state.track; },
     get muted() { return state.muted; },
     get playing() { return state.playing; },
+    get powerReady() { return !!state.powerBuf; },
+    get powerPlaying() { return !!state.powerPlaying; },
     get loopStart() { return loopOf().start; },
     get loopEnd() { return loopOf().end; },
     get duration() { return loopOf().end; },
@@ -434,7 +538,7 @@
     labels: {
       psg: { id: 'psg', caption: 'ORIGINAL', title: 'Música original do MSX (PSG)', caption_en: 'ORIGINAL', title_en: 'Original MSX music (PSG)' },
       fm: { id: 'fm', caption: 'REMASTER', title: 'Remaster FM estilo Mega Drive (YM2612)', caption_en: 'REMASTER', title_en: 'Remastered FM music, Mega Drive style (YM2612)' },
-      suno: { id: 'suno', caption: 'REALISTA', title: 'Música realista (versão Suno)', caption_en: 'REALISTIC', title_en: 'Realistic music (Suno version)' },
+      suno: { id: 'suno', caption: 'REALISTA', title: 'Música realista — Run With Me (Suno)', caption_en: 'REALISTIC', title_en: 'Realistic music — Run With Me (Suno)' },
       group: 'MÚSICA',
       group_en: 'MUSIC',
     },

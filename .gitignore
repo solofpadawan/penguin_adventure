@@ -31,3 +31,20 @@ stage1_psg_regs.bin
 *_psg.ogg
 *_psg.mp3
 *_psg_regs.bin
+
+# Saulo's Suno tracks (REALISTA BGM + yellow-heart invincibility). Not committed
+# until approved. The game hides the matching button / skips the overlay if they
+# are missing. They ARE included in the Saulo-PC deploy zip.
+# (Also listed in penguin_web/.gitignore.)
+stage1_suno.ogg
+stage1_suno.mp3
+yellow_invincible.ogg
+yellow_invincible.mp3
+
+# Original / source sculpture and music from work/incoming. The optimized
+# penguin_web/assets/models/winged_penguin_statue.glb is fine to commit.
+statue_saulo.glb
+statue_saulo_v2.glb
+statue_saulo.spz
+stage1_music_saulo.mp3
+yellow_invincible_saulo.mp3

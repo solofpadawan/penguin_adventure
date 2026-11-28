@@ -22,6 +22,9 @@ import { COLORS } from './config.js';
 
 const MODEL_URL = new URL('../assets/models/penta.glb', import.meta.url).href;
 const MODEL_HEIGHT = 1.38; // world units before main.js applies root scale
+// Run/waddle cycle rate is locked to the normal start speed (speedVal 23 → 10 m/s).
+// The ROM advances the penguin walk on a fixed VBlank cadence, not with his velocity.
+const WADDLE_RATE = 3.2 + 10 * 0.42; // 7.4 rad/s — was 3.2 + speed*0.42
 
 const BASE = {
   belly: 0xf5f3ef,
@@ -173,6 +176,30 @@ export class Penguin {
     if (m.PentaFeet && t.feet != null) m.PentaFeet.color.setHex(t.feet);
   }
 
+  /**
+   * Power-up tint (yellow heart, ROM 02:929F). The MSX recolours Penta's black outline sprites every tick;
+   * here the dark feathers take that colour (plus a soft glow). null restores the theme colours.
+   */
+  setPowerTint(color) {
+    if (!this.loaded) return;
+    const m = this.materials;
+    const mats = [m.PentaFeathers, m.PentaFeathersInner].filter(Boolean);
+    if (!color) {
+      if (this._tinted) {
+        this._tinted = false;
+        for (const mt of mats) mt.emissive.setHex(0x000000);
+        this._applyColors();
+      }
+      return;
+    }
+    this._tinted = true;
+    for (const mt of mats) {
+      mt.color.copy(color);
+      mt.emissive.copy(color).multiplyScalar(0.18);
+      if (mt.sheenColor) mt.sheenColor.copy(color);
+    }
+  }
+
   _bindEyes() {
     this.eyeMats = [];
     this._eyeMatOrig = new Map();
@@ -269,7 +296,7 @@ export class Penguin {
    * `onGround` / `jumpY` describe the hop. All joint motion below is in the
    * model's own space (forward = +Z, left = +X).
    */
-  update(dt, { speed = 0, steer = 0, onGround = true, jumpY = 0, stumble = 0, stumbleTick = 0, stumbleDir = 1, fallen = false, celebrate = 0, happy = 0, knocked = -1 } = {}) {
+  update(dt, { speed = 0, steer = 0, onGround = true, jumpY = 0, stumble = 0, stumbleTick = 0, stumbleDir = 1, fallen = false, celebrate = 0, happy = 0, knocked = -1, ride = false } = {}) {
     if (knocked >= 0) {
       this._updateKnocked(dt, knocked);
       return;
@@ -282,30 +309,40 @@ export class Penguin {
     this.prevJumpY = jumpY;
 
     // takeoff / landing → squash & stretch impulses
-    if (this.wasOnGround && !onGround) {
+    if (this.wasOnGround && !onGround && !ride) {
       this.squash = 0.16;
       this.squashVel = 0;
       this.flapTime = 0;
       this.airTime = 0;
-    } else if (!this.wasOnGround && onGround) {
+    } else if (!this.wasOnGround && onGround && !ride) {
       this.squash = -0.22;
       this.squashVel = 0;
     }
-    this.wasOnGround = onGround;
+    this.wasOnGround = onGround || ride;
     this.squashVel += (-180 * this.squash - 13 * this.squashVel) * dt;
     this.squash += this.squashVel * dt;
 
     // whole-character steering lean + hop height
     // Saulo: "inclinando demais" → subtle, damped lean: max 0.10 rad (5.7°) roll, 0.08 rad yaw at full steer
     // (was 0.188 rad here + 0.126 rad on the root ≈ 0.31 rad / 18°, snapping on/off)
-    this.steerYaw = damp(this.steerYaw, -THREE.MathUtils.clamp(steer * 0.019, -0.08, 0.08), 12, dt);
-    this.steerRoll = damp(this.steerRoll, -THREE.MathUtils.clamp(steer * 0.024, -0.1, 0.1), 12, dt);
+    if (celebrate > 0) {
+      this.steerYaw = damp(this.steerYaw, 0, 8, dt);
+      this.steerRoll = damp(this.steerRoll, 0, 8, dt);
+    } else if (ride) {
+      // PAM-30 cyan flight (MSX frames 0/1/2): standing still on the cloud, only leaning toward the steering side
+      const dir = Math.abs(steer) > 1e-3 ? Math.sign(steer) : 0;
+      this.steerYaw = damp(this.steerYaw, -dir * 0.12, 11, dt);
+      this.steerRoll = damp(this.steerRoll, -dir * 0.22, 11, dt);
+    } else {
+      this.steerYaw = damp(this.steerYaw, -THREE.MathUtils.clamp(steer * 0.019, -0.08, 0.08), 12, dt);
+      this.steerRoll = damp(this.steerRoll, -THREE.MathUtils.clamp(steer * 0.024, -0.1, 0.1), 12, dt);
+    }
     const yaw = this.steerYaw;
     this.pivot.position.y = jumpY;
     this.pivot.rotation.y = yaw;
     this.pivot.rotation.z = this.steerRoll;
 
-    this._updateShadow(jumpY);
+    this._updateShadow(jumpY, ride);
     if (!this.loaded) return;
 
     const J = this.joints;
@@ -321,9 +358,27 @@ export class Penguin {
     let bob;
     let pitchTarget;
 
-    if (onGround) {
+    if (ride) {
+      // ---------- riding the cloud: no walk cycle, no waddle, no flapping — everything at rest ----------
+      for (const [node, key] of [[footL, 'Foot_L_Pivot'], [footR, 'Foot_R_Pivot'], [wingL, 'Wing_L_Pivot'], [wingR, 'Wing_R_Pivot'], [tail, 'TailPivot']]) {
+        node.position.copy(R[key].position);
+        node.rotation.copy(R[key].rotation);
+      }
+      roll = 0;
+      bob = 0;
+      pitchTarget = 0.02;
+    } else if (celebrate > 0) {
+      // ---------- goal celebration: planted on the platform, no walk cycle (wings / bob set below) ----------
+      for (const [foot, key] of [[footL, 'Foot_L_Pivot'], [footR, 'Foot_R_Pivot']]) {
+        foot.position.copy(R[key].position);
+        foot.rotation.copy(R[key].rotation);
+      }
+      roll = 0;
+      bob = 0;
+      pitchTarget = 0;
+    } else if (onGround) {
       // ---------- walking / running ----------
-      this.cycle += dt * (3.2 + spd * 0.42);
+      this.cycle += dt * WADDLE_RATE;
       const p = this.cycle;
       const run = THREE.MathUtils.clamp(spd / 24, 0.35, 1.3);
       const stride = 0.06 + 0.035 * run;
@@ -446,12 +501,26 @@ export class Penguin {
       wingR.rotation.set(-0.5, 0, -(1.75 - fl * 0.35));
     }
     if (celebrate > 0) {
-      // victory: turn a little towards the camera, flippers raised and waving
-      yawExtra = Math.min(1, celebrate * 1.6) * 0.75 * Math.sin(Math.min(1, celebrate * 0.8) * Math.PI * 0.5);
-      const w = Math.sin(celebrate * 14);
-      wingL.rotation.set(-0.3, 0, 2.05 + w * 0.3);
-      wingR.rotation.set(-0.3, 0, -(2.05 - w * 0.3));
-      pitchTarget = -0.1;
+      // PAM-32: after he stops on the goal platform he turns 180° to face the camera, then a looping celebration
+      // (MSX finish still: Penta stands between the statues with his belly and beak toward the player).
+      // `celebrate` is ticks since the goal (fractional). Turn starts at 80 (end of the slide).
+      const TURN_START = 80;
+      const TURN_LEN = 48;
+      const u = THREE.MathUtils.clamp((celebrate - TURN_START) / TURN_LEN, 0, 1);
+      const ease = u * u * (3 - 2 * u);
+      yawExtra = Math.PI * ease; // modelHolder is already at π (faces −Z); +π turns him toward the camera
+      const dance = Math.max(0, celebrate - TURN_START - TURN_LEN * 0.65);
+      const flap = Math.sin(dance * 0.42);
+      const nod = Math.sin(dance * 0.42);
+      // both flippers raised, flapping together; small head bob in time with the hops
+      const raise = THREE.MathUtils.smoothstep(dance, 0, 10);
+      wingL.rotation.set(-0.35 * raise, 0.08 * raise, (1.7 + 0.5 * raise) + flap * 0.4 * raise);
+      wingR.rotation.set(-0.35 * raise, -0.08 * raise, -((1.7 + 0.5 * raise) + flap * 0.4 * raise));
+      pitchTarget = -0.04 - 0.12 * nod * raise;
+      roll = 0;
+      bob = 0;
+      if (jumpY < 0.05 && vy < -0.3) { this.squash = -0.14; this.squashVel = 0; }
+      tail.rotation.set(-0.08 * raise, flap * 0.2 * raise, 0);
     }
     this.pivot.rotation.y = yaw + yawExtra;
 
@@ -568,10 +637,20 @@ export class Penguin {
     }
   }
 
-  _updateShadow(jumpY) {
+  _updateShadow(jumpY, ride = false) {
     const shadow = this.parts.shadow;
     const air = THREE.MathUtils.clamp(jumpY / 2.2, 0, 1);
     const cs = this.contactScale ?? 1; // cinematic: tighter, darker contact shadow under the feet
+    if (ride) {
+      // the cloud's shadow on the road: wider, soft, fading slowly with height
+      const h = THREE.MathUtils.clamp(jumpY / 4.2, 0, 1);
+      shadow.scale.set((1.55 - 0.25 * h) * cs, (1.25 - 0.2 * h) * cs, 1);
+      shadow.material.opacity = Math.min(1, (0.62 - 0.22 * h) * (this.contactOpacity ?? 1));
+      shadow.position.x = 0;
+      shadow.position.z = 0.04;
+      shadow.visible = true;
+      return;
+    }
     shadow.scale.set((1 - air * 0.45) * cs, (1 - air * 0.45) * cs, 1);
     shadow.material.opacity = Math.min(1, (0.95 - air * 0.7) * (this.contactOpacity ?? 1));
     shadow.position.x = 0;

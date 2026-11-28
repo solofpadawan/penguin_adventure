@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
+import { mergeVertices } from '../vendor/BufferGeometryUtils.js';
 import { hash, makeCanvasTexture } from './utils.js';
 import { worldToLocal, worldDirToLocal } from './Track.js';
 import { TRACK_CFG, roadSurfaceY } from './config.js';
+import { buildGoalPlatform, GOAL_PLATFORM } from './GoalPlatform.js';
 
 /**
  * Stage objects for the MSX-faithful Stage 1:
  *  - scripted obstacles from the ROM spawn list (fish craters, cracks, wide crevasses, secret holes)
  *  - 3D jumping fish (assets/models/fish.glb) launched by every crater
- *  - floating capsules (DIST 510 / 300)
+ *  - floating 3D hearts (DIST 510 / 300), MSX path from ROM 03:BB2B
  *  - goal arch + checkered line at DIST 0
  *  - catch sparkles
  *
@@ -21,7 +23,114 @@ export const FISH_CLASSIC = { body: 0xc4d9e4, fins: 0x9fd2e6 };
 const FISH_SCALE = 1.35;
 const CRACK_W = 1.6; // visual crack length (m) ≈ 1.1× Penta's body width (1.31 m)
 const CRACK_HIT_HALF = CRACK_W / 2 + 0.55;
-const CAPSULE_COLORS = [0xff4fd8, 0x5ee86a, 0x5fd7ff, 0xe8c832]; // MSX 0D magenta → 03 → 07 → 0A
+// TMS9918 / MSX colours for ROM table 03:BBD2: 0D magenta → 03 light green → 07 cyan → 0A dark yellow.
+// Colour changes only when Penta lands (03:BBD6); the ROM does not flash per frame.
+const CAPSULE_COLORS = [0xb766b5, 0x5fdc6c, 0x65dbef, 0xccc35e];
+/** ROM E0C0−1: heart colour → effect (03:B30B table). */
+export const HEART_COLOR = { MAGENTA: 0, GREEN: 1, CYAN: 2, YELLOW: 3 };
+// ROM 03:B5C1 bob deltas (signed), applied every 2 ticks; net of one 32-step cycle is 0 (Y returns to 0x6C).
+const HEART_BOB_DELTA = [0,0,1,1,2,2,2,3,3,2,2,2,1,1,0,0,0,0,-1,-1,-2,-2,-2,-3,-3,-2,-2,-2,-1,-1,0,0];
+const HEART_BOB = HEART_BOB_DELTA.reduce((a, d) => { a.push(a[a.length - 1] + d); return a; }, [0]);
+const HEART_BOB_PX = 22; // peak of the integrated table
+const HEART_BOB_STEPS = 32;
+const HEART_SPIN_TICKS = 150; // one turn every 2.5 s at 60 Hz (slow spinning-top)
+// MSX heart is one 16×16 sprite; Penta is ~32 px wide in the reference shot (half the width).
+// The heart stays on Penta's depth line, slightly ahead, so scale is half of Penta's world width.
+export const HEART_SCALE = 0.32;
+// Same depth line as Penta, slightly ahead (~0.7 m): a jump with lateral alignment overlaps
+// in 3D, and Penta can never overtake it (MSX: fixed screen row while it crosses sideways).
+export const HEART_DEPTH = 0.7;
+const HEART_BASE_H = 2.55;
+const HEART_BOB_M = 0.35;
+const HEART_X_LEFT = 0x08;
+const HEART_X_RIGHT = 0xE8;
+const HEART_X_OFF = 0xE9;
+const HEART_X_CENTRE = 0x70;
+const HEART_X_HALF = 92; // penguin clamp 0x14..0xCC
+
+// World width of the MSX-proportional heart at scale 1 (1.223 m at HEART_SCALE 0.50).
+const HEART_TARGET_WIDTH = 2.446;
+export const HEART_HIT_TOL = 0.08;
+/** Half-extents of the balloon mesh at HEART_SCALE, filled when the geometry is built. */
+export const HEART_HALF = { x: 0.61, y: 0.59, z: 0.45 };
+
+function implicitHeart(x, y, z) {
+  // Classic 3D heart (y is up): fully rounded, star-shaped from the origin.
+  const a = x * x + 9 / 4 * z * z + y * y - 1;
+  return a * a * a - x * x * y * y * y - (9 / 80) * z * z * y * y * y;
+}
+
+function rayHeart(dx, dy, dz) {
+  let lo = 0.4, hi = 2.6;
+  for (let i = 0; i < 22; i++) {
+    const mid = (lo + hi) * 0.5;
+    if (implicitHeart(dx * mid, dy * mid, dz * mid) < 0) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) * 0.5;
+}
+
+function makeHeartGeometry(scale = 1) {
+  // Kids' foil/latex balloon: implicit puffy heart (no flat faces, no bevel edge, smooth tip).
+  const sphere = new THREE.SphereGeometry(1, 72, 56);
+  const pos = sphere.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    const t = rayHeart(x / len, y / len, z / len);
+    pos.setXYZ(i, (x / len) * t, (y / len) * t, (z / len) * t);
+  }
+  sphere.deleteAttribute('normal');
+  sphere.deleteAttribute('uv');
+  let geo = mergeVertices(sphere, 1e-5);
+  sphere.dispose();
+  geo.computeVertexNormals();
+  // Extra pillow: inflate along normals, more at the lobes (away from the outline dimple).
+  const nrm = geo.attributes.normal;
+  const p = geo.attributes.position;
+  const puff = 0.045;
+  for (let i = 0; i < p.count; i++) {
+    const w = 0.45 + 0.55 * Math.abs(nrm.getZ(i)); // thicker front/back, keep the silhouette
+    p.setXYZ(i, p.getX(i) + nrm.getX(i) * puff * w, p.getY(i) + nrm.getY(i) * puff * w, p.getZ(i) + nrm.getZ(i) * puff * w);
+  }
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  let bb = geo.boundingBox;
+  const w0 = bb.max.x - bb.min.x;
+  const s = (HEART_TARGET_WIDTH * scale) / w0;
+  geo.scale(s, s, s * 1.25); // a little thicker so it reads as a fully inflated balloon
+  geo.computeBoundingBox();
+  bb = geo.boundingBox;
+  geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -(bb.min.z + bb.max.z) / 2);
+  geo.computeBoundingBox();
+  bb = geo.boundingBox;
+  return geo;
+}
+
+const HEART_GEO = makeHeartGeometry(HEART_SCALE);
+{
+  const box = HEART_GEO.boundingBox;
+  HEART_HALF.x = (box.max.x - box.min.x) / 2;
+  HEART_HALF.y = (box.max.y - box.min.y) / 2;
+  HEART_HALF.z = (box.max.z - box.min.z) / 2;
+}
+
+/** True when Penta's body AABB overlaps the visible heart mesh in x, y and z (relD). */
+export function heartOverlapsPenta(heart, penta, tol = HEART_HIT_TOL) {
+  const hw = heart.hw ?? HEART_HALF.x;
+  const hh = heart.hh ?? HEART_HALF.y;
+  const hd = heart.hd ?? HEART_HALF.z;
+  const pr = penta.relD ?? 0;
+  const xHit = Math.abs((heart.x ?? 0) - (penta.x ?? 0)) <= hw + penta.hw + tol;
+  const y0 = heart.h - hh, y1 = heart.h + hh;
+  const py0 = penta.y, py1 = penta.y + penta.hh;
+  const yHit = y0 <= py1 + tol && y1 >= py0 - tol;
+  const zHit = Math.abs((heart.relD ?? 0) - pr) <= hd + penta.hd + tol;
+  // Standing Penta must not collect (MSX only reaches the heart on a jump; the balloon
+  // can dip low enough in its bob that a pure AABB would graze at y=0).
+  const jumped = (penta.y ?? 0) >= 0.25;
+  return jumped && xHit && yHit && zHit;
+}
 
 // ---------------------------------------------------------------- textures
 function crackTexture(seed) {
@@ -418,7 +527,6 @@ export class StageObjects {
       craterHole: craterHoleTexture(),
       shadow: radialTexture([[0, 'rgba(40,12,10,0.75)'], [0.5, 'rgba(40,12,10,0.4)'], [1, 'rgba(40,12,10,0)']]),
       glow: radialTexture([[0, 'rgba(255,230,120,0)'], [0.55, 'rgba(255,214,90,0)'], [0.72, 'rgba(255,214,90,0.85)'], [0.86, 'rgba(255,190,60,0.35)'], [1, 'rgba(255,190,60,0)']]),
-      capsuleGlow: radialTexture([[0, 'rgba(255,255,255,0.9)'], [0.3, 'rgba(255,160,240,0.45)'], [1, 'rgba(255,120,220,0)']]),
       star: starTexture(),
     };
 
@@ -834,42 +942,45 @@ export class StageObjects {
   }
 
   // ------------------------------------------------------------ capsules
-  spawnCapsule(playerXNorm) {
+  spawnCapsule(playerXNorm, playerS = 0) {
     const group = new THREE.Group();
     const body = new THREE.Group();
-    const capGeom = new THREE.SphereGeometry(0.34, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-    const midGeom = new THREE.CylinderGeometry(0.34, 0.34, 0.36, 18, 1, true);
-    const colorMat = new THREE.MeshLambertMaterial({ color: CAPSULE_COLORS[0], emissive: CAPSULE_COLORS[0], emissiveIntensity: 0.45 });
-    const whiteMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x888888, emissiveIntensity: 0.35, side: THREE.DoubleSide });
-    const top = new THREE.Mesh(capGeom, colorMat);
-    top.position.y = 0.18;
-    const bot = new THREE.Mesh(capGeom, whiteMat);
-    bot.rotation.x = Math.PI;
-    bot.position.y = -0.18;
-    const midTop = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.18, 18, 1, true), colorMat);
-    midTop.position.y = 0.09;
-    const midBot = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.18, 18, 1, true), whiteMat);
-    midBot.position.y = -0.09;
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.345, 0.035, 6, 24), new THREE.MeshBasicMaterial({ color: 0xfff3a0 }));
-    band.rotation.x = Math.PI / 2;
-    body.add(top, bot, midTop, midBot, band);
-    midGeom.dispose();
-    body.rotation.z = 0.5;
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.capsuleGlow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    glow.scale.set(1.8, 1.8, 1);
-    group.add(glow, body);
-    const shadow = decal(0.9, 0.6, this.tex.shadow, { order: 3, opacity: 0.6 });
+    const colorMat = new THREE.MeshPhysicalMaterial({
+      color: CAPSULE_COLORS[0],
+      emissive: CAPSULE_COLORS[0],
+      emissiveIntensity: 0.16,
+      roughness: 0.12,
+      metalness: 0.08,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.14,
+      ior: 1.45,
+      reflectivity: 0.85,
+      sheen: 0.18,
+      sheenColor: new THREE.Color(CAPSULE_COLORS[0]),
+      envMap: this.balloonEnvMap || null,
+      envMapIntensity: 0.95,
+    });
+    const heart = new THREE.Mesh(HEART_GEO, colorMat);
+    heart.castShadow = true;
+    body.add(heart);
+    group.add(body);
+    const shadow = decal(1.1 * HEART_SCALE, 0.75 * HEART_SCALE, this.tex.shadow, { order: 3, opacity: 0.6 });
+    // ROM 03:BB2B: if Penta is left of centre (X<0x70) the heart starts at X=0xE8 and
+    // drifts left; otherwise it starts at X=0x08 and drifts right. 1 px every 2 ticks.
+    // relD stays at HEART_DEPTH (slightly ahead of Penta) for the whole crossing, like the
+    // MSX sprite sitting on a fixed screen row. It only despawns at the opposite edge.
+    const leftOfCentre = playerXNorm < 0;
+    const startPx = leftOfCentre ? HEART_X_RIGHT : HEART_X_LEFT;
     const cap = {
       t: 0,
       mesh: group,
       body,
       colorMat,
-      glow,
       shadow,
       colorIndex: 0,
-      // ROM: appears at the screen edge opposite to the penguin and drifts across with a bob
-      side: playerXNorm < 0 ? 1 : -1,
-      relD: 0,
+      startX: (startPx - HEART_X_CENTRE) / HEART_X_HALF * this.laneHalf,
+      dir: leftOfCentre ? -1 : 1,
+      relD: HEART_DEPTH,
       x: 0,
       h: 0,
       collected: false,
@@ -879,19 +990,38 @@ export class StageObjects {
     return cap;
   }
 
-  static capsulePose(c, t, laneHalf) {
-    const T = 420; // ~7 s floating toward Penta
-    const relD = 46 * (1 - t / T);
-    const x = c.side * laneHalf * (0.95 - 1.9 * THREE.MathUtils.smoothstep(t, 0, T * 0.55)) + Math.sin(t * 0.045) * 0.6;
-    const h = 2.45 + Math.sin(t * 0.11) * 0.25; // above Penta's head: jump to grab it
-    return { relD, x, h };
+  static capsulePose(c, t, laneHalf, playerS = null) {
+    // ROM 03:BB75: update only every 2 ticks (E003 odd); X += dir, Y += bob table[E0C1 & 0x1F].
+    const steps = Math.floor(Math.max(0, t) / 2);
+    const x = c.startX + c.dir * steps * (laneHalf / HEART_X_HALF);
+    const bob = HEART_BOB[steps % HEART_BOB_STEPS] / HEART_BOB_PX;
+    const h = HEART_BASE_H + bob * HEART_BOB_M;
+    return { relD: HEART_DEPTH, x, h };
   }
 
-  cycleCapsuleColors() {
+  /** ROM despawn: X < 0x08 or X >= 0xE9. */
+  static heartOffScreen(x, laneHalf) {
+    const px = HEART_X_CENTRE + (x / laneHalf) * HEART_X_HALF;
+    return px < HEART_X_LEFT || px >= HEART_X_OFF;
+  }
+
+  setCapsuleColor(c, index) {
+    c.colorIndex = ((index % CAPSULE_COLORS.length) + CAPSULE_COLORS.length) % CAPSULE_COLORS.length;
+    const hex = CAPSULE_COLORS[c.colorIndex];
+    c.colorMat.color.setHex(hex);
+    c.colorMat.emissive.setHex(hex);
+    if (c.colorMat.sheenColor) c.colorMat.sheenColor.setHex(hex);
+  }
+
+  /**
+   * ROM 03:BBD6 on landing: E0C0 1→4→1 (magenta, light green, cyan, yellow). Cyan (flight) is skipped on stage 7 or while
+   * yellow/flight is active; yellow is skipped while yellow/flight is active (`powerActive`).
+   */
+  cycleCapsuleColors({ powerActive = false } = {}) {
     for (const c of this.capsules) {
-      c.colorIndex = (c.colorIndex + 1) % CAPSULE_COLORS.length;
-      c.colorMat.color.setHex(CAPSULE_COLORS[c.colorIndex]);
-      c.colorMat.emissive.setHex(CAPSULE_COLORS[c.colorIndex]);
+      let next = (c.colorIndex + 1) % CAPSULE_COLORS.length;
+      while ((next === 2 || next === 3) && powerActive) next = (next + 1) % CAPSULE_COLORS.length;
+      this.setCapsuleColor(c, next);
     }
   }
 
@@ -922,55 +1052,23 @@ export class StageObjects {
 
   // ------------------------------------------------------------ goal
   _buildGoal() {
-    const g = new THREE.Group();
-    g.name = 'GoalArch';
-    const half = TRACK_CFG.roadHalf + 0.5;
-    const postMat = new THREE.MeshLambertMaterial({ map: stripeTexture(), emissive: 0x330808, emissiveIntensity: 0.3 });
-    const postGeom = new THREE.CylinderGeometry(0.22, 0.26, 6.2, 12);
-    // banner canvas follows the arch width (≈ 31 px per metre, as with the old 16 m arch) so GOAL isn't stretched
-    const bannerTex = bannerTexture(Math.round(((half * 2 + 0.2) * 512) / 16.4 / 4) * 4);
-    for (const sx of [-1, 1]) {
-      const post = new THREE.Mesh(postGeom, postMat);
-      post.position.set(sx * half, 3.1, 0);
-      g.add(post);
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10), new THREE.MeshLambertMaterial({ color: 0xffd640, emissive: 0x664400, emissiveIntensity: 0.4 }));
-      ball.position.set(sx * half, 6.45, 0);
-      g.add(ball);
-    }
-    const banner = new THREE.Mesh(
-      new THREE.BoxGeometry(half * 2 + 0.2, 1.5, 0.18),
-      [
-        new THREE.MeshLambertMaterial({ color: 0xb8141c }),
-        new THREE.MeshLambertMaterial({ color: 0xb8141c }),
-        new THREE.MeshLambertMaterial({ color: 0xb8141c }),
-        new THREE.MeshLambertMaterial({ color: 0xb8141c }),
-        new THREE.MeshLambertMaterial({ map: bannerTex, emissive: 0x401010, emissiveIntensity: 0.35 }),
-        new THREE.MeshLambertMaterial({ map: bannerTex }),
-      ]
-    );
-    banner.position.y = 5.35;
-    g.add(banner);
-    // pennant string
-    const flagColors = [0xff3b3b, 0xffe14a, 0x3bd16f, 0x3ba7ff, 0xffffff];
-    const flagGeom = new THREE.BufferGeometry();
-    flagGeom.setAttribute('position', new THREE.Float32BufferAttribute([-0.22, 0, 0, 0.22, 0, 0, 0, -0.45, 0], 3));
-    flagGeom.computeVertexNormals();
-    const nFlags = Math.max(15, Math.round(half * 2 / 1.1));
-    for (let i = 0; i < nFlags; i++) {
-      const t = i / (nFlags - 1);
-      const x = -half + t * half * 2;
-      const y = 4.45 - Math.sin(t * Math.PI) * 0.5;
-      const flag = new THREE.Mesh(flagGeom, new THREE.MeshBasicMaterial({ color: flagColors[i % flagColors.length], side: THREE.DoubleSide }));
-      flag.position.set(x, y, 0.05);
-      g.add(flag);
-    }
-    const checker = decal(TRACK_CFG.roadHalf * 2, 1.8, checkerTexture(Math.round(TRACK_CFG.roadHalf * 2 / 0.95)), { order: 2 });
-    checker.position.y = 0.03;
-    g.add(checker);
-    warpToRoad(g, 0); // posts, banner and checker line follow the concave road
+    // PAM-31: the MSX goal piece (hexagonal platform + two mirrored ice-penguin statues) replaces the old arch + checker line
+    const g = buildGoalPlatform();
     this.goal = g;
-    this.goalS = this.track.sAtDist(this.stage.endOfStage.goalDist);
+    this.goalS = this.track.sAtDist(this.stage.endOfStage.goalDist) + GOAL_PLATFORM.centerOffset;
     this.group.add(g);
+  }
+
+  /** Height of the platform top under Penta (track position s, lateral x): a short ramp over the front edge, 0 elsewhere. */
+  goalLift(s, x) {
+    const P = GOAL_PLATFORM;
+    const hd = P.topHalfDepth != null ? P.topHalfDepth : P.halfDepth;
+    const hw = P.topHalfWidth != null ? P.topHalfWidth : P.halfWidth;
+    const dz = Math.abs(s - this.goalS);
+    const ramp = Math.min(0.32, hd * 0.28);
+    const fz = 1 - THREE.MathUtils.smoothstep(dz, hd - ramp, hd);
+    const fx = 1 - THREE.MathUtils.smoothstep(Math.abs(x), hw * 0.88, hw * 0.98);
+    return P.height * fz * fx;
   }
 
   // ------------------------------------------------------------ per-frame visuals
@@ -1038,12 +1136,11 @@ export class StageObjects {
 
     // capsules
     for (const c of this.capsules) {
-      const p = StageObjects.capsulePose(c, c.tFrac ?? c.t, L);
+      const p = StageObjects.capsulePose(c, c.tFrac ?? c.t, L, playerS);
       c.relD = p.relD; c.x = p.x; c.h = p.h;
       const s = playerS + p.relD;
       this.place(c.mesh, s, p.x, frame, p.h);
-      c.body.rotation.y = tickF * 0.12;
-      c.glow.material.opacity = 0.6 + 0.3 * Math.sin(tickF * 0.2);
+      c.body.rotation.y = (c.tFrac ?? c.t) * (Math.PI * 2 / HEART_SPIN_TICKS);
       this.place(c.shadow, s, p.x, frame, 0.035);
     }
 

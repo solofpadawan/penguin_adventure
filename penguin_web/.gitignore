@@ -1,0 +1,8 @@
+# Saulo's Suno tracks. Ask before adding these binaries to the public repo.
+# The game falls back cleanly if they are missing: REALISTA uses ORIGINAL (PSG);
+# a missing invincibility track just skips the overlay (rainbow / warning blips /
+# stage BGM still work). They ARE included in the Saulo-PC deploy zip.
+assets/audio/yellow_invincible.ogg
+assets/audio/yellow_invincible.mp3
+assets/audio/stage1_suno.ogg
+assets/audio/stage1_suno.mp3

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { COLORS, STEER_CFG, CAMERA_CFG, MSX_CFG, roadSurfaceY, roadSurfaceSlope } from './config.js';
+import { COLORS, STEER_CFG, CAMERA_CFG, CELEBRATE_CAM, MSX_CFG, roadSurfaceY, roadSurfaceSlope } from './config.js';
+import { GOAL_PLATFORM } from './GoalPlatform.js';
 import { Input } from './Input.js';
 import { installTouchControls } from './TouchControls.js';
 import { Track } from './Track.js';
@@ -7,7 +8,8 @@ import { Road } from './Road.js';
 import { Forest } from './Forest.js';
 import { Clouds } from './Clouds.js';
 import { Penguin } from './Penguin.js';
-import { StageObjects } from './StageObjects.js';
+import { FlightCloud } from './FlightCloud.js';
+import { StageObjects, HEART_COLOR, HEART_DEPTH, HEART_HALF, HEART_HIT_TOL, heartOverlapsPenta } from './StageObjects.js';
 import { STAGE1 } from './stage1Data.js';
 import { Cinematic } from './Cinematic.js';
 import { loader } from './Loader.js';
@@ -186,7 +188,34 @@ scene.add(road.group, forest.group, clouds.group, objects.group);
 const penguin = new Penguin({ colorTheme: 'classic' });
 penguin.root.scale.setScalar(1.22);
 scene.add(penguin.root);
+const flightCloud = new FlightCloud();
+penguin.root.add(flightCloud.group);
 const PENTA_HEIGHT = 1.38 * 1.22;
+// Fallback until the GLB is measured (half-width / height from feet / half-depth).
+let PENTA_BOX = { hw: 0.62, hh: PENTA_HEIGHT, hd: 0.55 };
+function measurePentaBox() {
+  const root = penguin.root;
+  const pos = root.position.clone();
+  const quat = root.quaternion.clone();
+  root.position.set(0, 0, 0);
+  root.quaternion.identity();
+  root.updateWorldMatrix(true, true);
+  const box = new THREE.Box3();
+  root.traverse((o) => {
+    if (!o.isMesh || o === penguin.parts.shadow) return;
+    box.expandByObject(o);
+  });
+  root.position.copy(pos);
+  root.quaternion.copy(quat);
+  root.updateWorldMatrix(true, true);
+  if (box.isEmpty()) return;
+  PENTA_BOX = {
+    hw: Math.max(Math.abs(box.min.x), Math.abs(box.max.x)),
+    hh: Math.max(0.2, box.max.y - Math.min(0, box.min.y)),
+    hd: Math.max(Math.abs(box.min.z), Math.abs(box.max.z)),
+  };
+}
+
 
 const trackModel = (id, label, promise, file) => {
   const t = loader.task(id, label, 2).start(file);
@@ -206,6 +235,7 @@ assetsLoaded
     penguin.root.traverse((o) => {
       if (o.isMesh && o !== penguin.parts.shadow) o.castShadow = true;
     });
+    measurePentaBox();
     window.__pentaReady = true;
     window.__assetsReady = true;
   })
@@ -216,6 +246,8 @@ assetsLoaded
 
 // ------------------------------------------------------------------ cinematic lighting (key L)
 const cinematic = new Cinematic(renderer, scene, camera, SUN_DIR);
+objects.balloonEnvMap = cinematic.envMap;
+
 const LIGHT_STD = { hemi: 1.05, sun: 2.7, fill: 0.35, rim: 0.55 };
 const LIGHT_CIN = { hemi: 0.32, sun: 3.1, fill: 0.12, rim: 0.4 };
 const hemiLight = scene.children.find((o) => o.isHemisphereLight);
@@ -273,7 +305,7 @@ let G;
 function newGame() {
   return {
     mode: 'play', // play | clear | timeover
-    action: 'run', // run | jump | stumble | fall | room
+    action: 'run', // run | jump | stumble | fall | room | fly (ROM E203=0x0F) | flyLand (0x11)
     tick: 0,
     s: 0,
     prevS: 0,
@@ -303,10 +335,21 @@ function newGame() {
     nextSpawn: 0,
     capsulesDone: new Set(),
     happyT: 0,
+    yellowT: 0, // yellow heart power: ticks left (ROM E1F2, 0x0400 at pickup; E1F1 = yellowT > 0)
+    yellowAge: 0,
+    flyT: 0, // cyan heart flight: ticks left (ROM E1F4, 0x0400 at pickup; E1F0 = flyT > 0)
+    flyAge: 0,
+    flyPx: 0, // height above the road in ROM pixels (ROM Y = 0x90 - flyPx)
+    flyIdx: 12, // ROM E212: index into the flap table
+    flyDelta: 0, // ROM E214: current vertical step per 4 ticks (ROM Y direction: negative = up)
+    flyEase: 0, // visual-only: smooths the instant jump to the start height
     clearT: 0,
+    clearStartS: 0,
+    clearStopS: 0,
     endT: 0,
     timeBonus: 0,
     god: false,
+    clearScale: 1,
   };
 }
 
@@ -344,6 +387,7 @@ function showStageTag() {
 
 function resetGame({ silent = false, music = !silent } = {}) {
   objects.reset();
+  flightCloud.hide();
   const god = G ? G.god : false;
   G = newGame();
   G.god = god;
@@ -354,6 +398,7 @@ function resetGame({ silent = false, music = !silent } = {}) {
     showStageTag();
   }
   SfxEngine.stopAll();
+  if (AE && AE.ready) { try { AE.stopPower(0.08); } catch (e) { /* no overlay */ } }
   if (music && !gated) bgm('restart');
 }
 
@@ -445,6 +490,7 @@ function enterRoom(obj) {
   G.action = 'room';
   G.roomT = 0;
   G.roomObj = obj;
+  if (G.yellowT > 0) endYellow({ restoreBgm: false }); // the room has its own music
   const room = obj.secret ? obj.secret.room : 3;
   sfx(room === 2 ? 'warp' : 'shop'); // ROM 0xC5 warp jingle / 0x92 barter-room music
   if (room === 2) toast('WARP · CAVERNA DE GELO (em breve)', 2000);
@@ -468,11 +514,21 @@ function checkCollisions() {
     if (o.resolved) continue;
     if (!(G.prevS < o.s && G.s >= o.s)) continue;
     o.resolved = true;
-    if (G.god) continue;
+    if (G.god || (G.yellowT > 0 && MSX_CFG.yellowShield)) continue;
     const airborne = G.action === 'jump';
     if (airborne) continue; // jumping clears every type
     const x = G.x;
     if (!inRange(x, o.range)) continue;
+    if (flying()) {
+      // ROM 01:70D1 / 7205 / 72C4 / 7317: cracks, secret holes and crevasses need E203 == 0 → immune while flying;
+      // craters only test Penta's height (E204 >= 0x88 = 8 px or less above the road).
+      if (o.cat === 'crater' && G.flyPx <= MSX_CFG.cyanCraterPx) {
+        endFly({ toRun: false });
+        startStumble(o);
+        break;
+      }
+      continue;
+    }
     if (o.cat === 'crater' || o.cat === 'crack') {
       startStumble(o);
     } else if (o.cat === 'secret') {
@@ -500,7 +556,7 @@ function updateFish() {
   for (const f of [...objects.fish]) {
     f.t += 1;
     const p = StageObjects.fishPose(f, f.t, LANE);
-    const canCatch = G.action === 'run' || G.action === 'jump' || G.action === 'stumble';
+    const canCatch = G.action === 'run' || G.action === 'jump' || G.action === 'stumble' || flying();
     if (canCatch && Math.abs(p.relD) < 1.0 && Math.abs(p.x - G.x) < 0.95 && p.h > G.y - 0.2 && p.h < G.y + PENTA_HEIGHT + 0.25) {
       catchFish(f);
       continue;
@@ -509,27 +565,209 @@ function updateFish() {
   }
 }
 
+// ------------------------------------------------------------------ yellow heart power (ROM 03:B35E, 02:929F)
+// TMS9918 palette, ROM order of the rainbow: the tick counter's low nibble (15…0) is written into Penta's
+// black sprite colour bytes (EE83/EE87/EE8B/EE8F) — white, grey, magenta, green, … dark blue, light green,
+// medium green, black(1) and transparent(0). Black/transparent show Penta's own dark feathers.
+const MSX_RAINBOW = [0xffffff, 0xcccccc, 0xb766b5, 0x3aa241, 0xded087, 0xccc35e, 0xff897d, 0xdb6559, 0x65dbef, 0xb95e51, 0x8076f1, 0x5955e0, 0x5fdc6c, 0x3eb849, null, null];
+const yellowColor = new THREE.Color();
+const yellowFrom = new THREE.Color();
+function yellowTint(age) {
+  // age in ticks (fractional): palette entry n → colour index (15 − n), one entry per tick, smooth between ticks
+  const n = ((Math.floor(age) % 16) + 16) % 16;
+  const f = age - Math.floor(age);
+  const hexOf = (k) => MSX_RAINBOW[k % 16];
+  const a = hexOf(n);
+  const b = hexOf(n + 1);
+  yellowFrom.set(a == null ? 0x1e2126 : a);
+  yellowColor.set(b == null ? 0x1e2126 : b);
+  return yellowFrom.lerp(yellowColor, f);
+}
+
+let yellowBgmGen = 0;
+function startYellow() {
+  // ROM 03:B35E: E1F1 = 1, E1F2 = 0x0400, sound 0x28 then invincibility music (replaces the stage track).
+  // The remake plays Saulo's Suno track in every music mode (AudioEngine.playPower); 0x5C is the ROM BGM.
+  yellowBgmGen += 1;
+  G.yellowT = MSX_CFG.yellowTicks;
+  G.yellowAge = 0;
+  bgm('stop');
+  sfx('yellow_pick'); // ROM 0x28
+  if (AE && AE.ready) {
+    try { AE.playPower(); } catch (e) { console.warn('[yellow bgm]', e); }
+  }
+  G.happyT = 40;
+  objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT, 0), 26, 0xfff06a);
+  toast('CORAÇÃO AMARELO!', 1500);
+}
+
+function endYellow({ restoreBgm = true } = {}) {
+  if (G.yellowT <= 0 && !G.yellowAge) return;
+  G.yellowT = 0;
+  G.yellowAge = 0;
+  if (G.flyT > 0 && restoreBgm) return; // the cyan flight keeps the same power music going
+  const gen = yellowBgmGen;
+  if (AE && AE.ready) {
+    try { AE.stopPower(0.25); } catch (e) { /* already stopped */ }
+  }
+  // Restart the stage music after the short fade so the two tracks don't slam into each other.
+  // A new pickup bumps yellowBgmGen and cancels this restart.
+  if (restoreBgm) {
+    window.setTimeout(() => {
+      if (yellowBgmGen === gen && (!G || (G.yellowT <= 0 && G.flyT <= 0))) bgm('restart');
+    }, 250);
+  }
+}
+
+/** ROM 02:929F, once per logic tick. */
+function yellowTick() {
+  if (G.yellowT <= 0) return;
+  G.yellowT -= 1;
+  G.yellowAge += 1;
+  if (G.yellowT === 0) {
+    endYellow();
+    return;
+  }
+  // last 0x80 ticks: warning blip (0x1B) every 16 ticks (E003 & 0x0F == 0)
+  if (G.yellowT < 0x80 && G.yellowT >= 4 && G.tick % 16 === 0) sfx('yellow_warn');
+}
+
+// ------------------------------------------------------------------ cyan heart flight (ROM 03:B331, 02:9EAD, 02:9FC9)
+// E203 = 0x0F: Penta rides a small cloud 32 px above the road; the jump key flaps (flap table 02:9C74, one step per 4 ticks),
+// otherwise he sinks 1 px/tick. Steering and speed are the normal running ones. 0x0400 ticks, then the cloud vanishes
+// (stage music restored) and Penta drops 3 px/tick to the road (E203 = 0x11) with sound 0x20 on touch-down.
+const FLAP_TABLE = [-4, -3, -3, -2, -2, -1, -1, -1, 1, 2, 3, 4]; // ROM Y deltas per 4 ticks (negative = up)
+const flying = () => G.action === 'fly' || G.action === 'flyLand';
+const flyY = (px) => px * MSX_CFG.cyanMetersPerPx;
+
+function startFly() {
+  const oldY = G.y;
+  yellowBgmGen += 1;
+  G.action = 'fly';
+  G.flyT = MSX_CFG.cyanTicks;
+  G.flyAge = 0;
+  G.flyPx = MSX_CFG.cyanStartPx; // ROM Y = 0x70
+  G.flyIdx = 0;
+  G.flyDelta = 0;
+  G.jumpT = 0;
+  G.jumpBase = 0;
+  G.y = flyY(G.flyPx);
+  G.flyEase = oldY - G.y;
+  bgm('stop');
+  sfx('yellow_pick'); // ROM 0x28 then 0x5C (same tune as the yellow heart)
+  if (AE && AE.ready && !(G.yellowT > 0 && AE.powerPlaying)) {
+    try { AE.playPower(); } catch (e) { console.warn('[cyan bgm]', e); }
+  }
+  flightCloud.show();
+  G.happyT = 0;
+  objects.burst(new THREE.Vector3(G.x, G.y, 0), 22, 0xbfeaff);
+  toast('CORAÇÃO AZUL! ESPAÇO bate as asas', 2200);
+}
+
+/** End of the flight (timer, touching the road, goal, crater, time over): cloud vanishes, stage music returns. */
+function endFly({ restoreBgm = true, toRun = false } = {}) {
+  if (G.flyT <= 0 && G.action !== 'fly') return;
+  G.flyT = 0;
+  G.flyAge = 0;
+  G.flyEase = 0;
+  flightCloud.hide();
+  objects.burst(new THREE.Vector3(G.x, G.y, 0), 14, 0xffffff);
+  if (G.yellowT <= 0) {
+    const gen = yellowBgmGen;
+    if (AE && AE.ready) {
+      try { AE.stopPower(0.25); } catch (e) { /* already stopped */ }
+    }
+    if (restoreBgm) {
+      window.setTimeout(() => {
+        if (yellowBgmGen === gen && (!G || (G.yellowT <= 0 && G.flyT <= 0))) bgm('restart');
+      }, 250);
+    }
+  }
+  if (toRun) {
+    G.action = 'run';
+    G.y = 0;
+    G.flyPx = 0;
+  } else {
+    G.action = 'flyLand';
+  }
+}
+
+function flyStep(jumpPressed) {
+  G.flyT -= 1;
+  G.flyAge += 1;
+  G.flyEase *= 0.78;
+  if (G.flyT <= 0) {
+    endFly();
+    return;
+  }
+  // last 0x80 ticks: warning blip (0x1B) every 16 ticks (ROM 02:9F0A)
+  if (G.flyT < 0x80 && G.flyT >= 4 && G.tick % 16 === 0) sfx('yellow_warn');
+  if (jumpPressed) {
+    // ROM 02:9EDB: flap restarts the table and cycles the heart colour (0xBBD6; cyan/yellow skipped while powered)
+    G.flyIdx = 0;
+    if (objects.capsules.length) sfx('capsule_cycle');
+    objects.cycleCapsuleColors({ powerActive: true });
+  }
+  if (G.tick % 4 === 0 && G.flyIdx < FLAP_TABLE.length) G.flyDelta = FLAP_TABLE[G.flyIdx++];
+  G.flyPx -= G.flyDelta / 4;
+  if (G.flyPx > MSX_CFG.cyanCeilPx) G.flyPx = MSX_CFG.cyanCeilPx; // ROM: Y < 0x40 → 0x40
+  if (G.flyPx < 0) {
+    G.flyPx = 0; // ROM: Y >= 0x91 → the flight ends on the road
+    endFly();
+    G.y = 0;
+    return;
+  }
+  G.y = flyY(G.flyPx);
+}
+
+function flyLandStep() {
+  G.flyPx -= 3; // ROM 02:9FC9: Y += 3 per tick until it reaches the road
+  if (G.flyPx <= 0) {
+    G.flyPx = 0;
+    G.y = 0;
+    G.action = 'run';
+    sfx('cyan_land'); // ROM 0x20
+    return;
+  }
+  G.y = flyY(G.flyPx);
+}
+
 function updateCapsules(d) {
   for (const cd of STAGE1.capsuleDists) {
     if (!G.capsulesDone.has(cd) && d <= cd) {
       G.capsulesDone.add(cd);
-      if (d > cd - 8) objects.spawnCapsule(xNorm());
+      if (d > cd - 8) objects.spawnCapsule(xNorm(), G.s);
     }
   }
   for (const c of [...objects.capsules]) {
     c.t += 1;
-    const p = StageObjects.capsulePose(c, c.t, LANE);
-    if (Math.abs(p.relD) < 1.1 && Math.abs(p.x - G.x) < 1.0 && p.h > G.y + 0.5 && p.h < G.y + PENTA_HEIGHT + 0.45) {
+    const p = StageObjects.capsulePose(c, c.t, LANE, G.s);
+    c.relD = p.relD; c.x = p.x; c.h = p.h;
+    // Pickup only when Penta's 3D body overlaps the visible heart mesh in x, y and z.
+    // The old ROM 03:B2D9 32 px X window (~2.2 m) plus no depth check let a jump collect
+    // the heart from HEART_DEPTH metres away without touching it.
+    const canPick = c.colorIndex !== HEART_COLOR.CYAN || G.action === 'run' || G.action === 'jump' || flying(); // ROM 03:B2D9 ignores hearts while stumbling / in a crevasse
+    if (canPick && heartOverlapsPenta(p, { x: G.x, y: G.y, relD: 0, ...PENTA_BOX })) {
       objects.removeCapsule(c);
+      if (c.colorIndex === HEART_COLOR.CYAN) {
+        startFly();
+        continue;
+      }
+      if (c.colorIndex === HEART_COLOR.YELLOW) {
+        startYellow();
+        continue;
+      }
       G.score += 1000;
       sfx('capsule'); // ROM 0x26
       G.boostTicks = MSX_CFG.boostTicks;
       G.happyT = 40;
-      objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT, 0), 22, 0xffa8f0);
-      toast('CÁPSULA! TURBO  +1000', 1300);
+      objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT, 0), 22, 0x8cff9a);
+      toast('CORAÇÃO! TURBO  +1000', 1300);
       continue;
     }
-    if (c.t > 470 || p.relD < -8) objects.removeCapsule(c);
+    // Despawn only after a full sideways crossing (ROM: X < 0x08 or X >= 0xE9).
+    // Do not despawn on depth: relD is held at HEART_DEPTH so Penta cannot overtake it.
+    if (StageObjects.heartOffScreen(p.x, LANE)) objects.removeCapsule(c);
   }
 }
 
@@ -546,6 +784,8 @@ function logicTick() {
   }
 
   if (G.mode !== 'play') {
+    if (G.yellowT > 0) endYellow({ restoreBgm: false });
+    if (flying()) endFly({ restoreBgm: false, toRun: true });
     tickEnd();
     return;
   }
@@ -573,9 +813,10 @@ function logicTick() {
     if (G.boostTicks === 0 && G.speedVal < SP.min) G.speedVal = SP.min;
   }
   if (G.happyT > 0) G.happyT -= 1;
+  yellowTick();
 
   const d0 = dist();
-  const canControl = G.action === 'run' || G.action === 'jump';
+  const canControl = G.action === 'run' || G.action === 'jump' || flying();
 
   // speed (ROM 02:91AD) — sticky: no input keeps the current speed
   if (canControl) {
@@ -624,6 +865,12 @@ function logicTick() {
   }
 
   switch (G.action) {
+    case 'fly':
+      flyStep(jumpPressed);
+      break;
+    case 'flyLand':
+      flyLandStep();
+      break;
     case 'jump': {
       G.jumpT += 1;
       G.y = jumpHeight(G.jumpT) + G.jumpBase * Math.max(0, 1 - G.jumpT / (JUMP_TICKS * 0.5));
@@ -632,7 +879,7 @@ function logicTick() {
         G.y = 0;
         G.jumpBase = 0;
         if (objects.capsules.length) sfx('capsule_cycle'); // ROM 0x0D with the colour cycle
-        objects.cycleCapsuleColors(); // ROM 0xBBD6 on landing
+        objects.cycleCapsuleColors({ powerActive: G.yellowT > 0 || G.flyT > 0 }); // ROM 0xBBD6 on landing (skips cyan/yellow while yellow is active)
       }
       break;
     }
@@ -675,7 +922,7 @@ function logicTick() {
   }
 
   // forward motion: continuous at the exact MSX rate, paused while stumbling / in a crevasse / room
-  if (G.action === 'run' || G.action === 'jump') {
+  if (G.action === 'run' || G.action === 'jump' || flying()) {
     G.s += speedMps(G.speedVal) * TICK;
   }
 
@@ -687,8 +934,15 @@ function logicTick() {
   updateCapsules(d);
 
   if (d <= STAGE1.endOfStage.goalDist) {
+    if (flying()) endFly({ restoreBgm: false, toRun: true }); // ROM 06:6610: the flight timer is forced to 1 at the goal
     G.mode = 'clear';
     G.clearT = 0;
+    // PAM-36c: ease exactly onto the platform centre (plus a small back bias)
+    // over the 80-tick deceleration, so Penta stops in the middle instead of
+    // short of it on the front lip.
+    G.clearStartS = G.s;
+    G.clearStopS = objects.goalS + GOAL_PLATFORM.stopBias;
+    G.clearScale = 1;
     bgm('stop');
     sfx('clear'); // ROM 0x86 goal + 0xB0 fanfare
     G.timeBonus = G.time * 10;
@@ -703,11 +957,24 @@ function tickEnd() {
   G.endT += 1;
   if (G.mode === 'clear') {
     G.clearT += 1;
-    const k = Math.max(0, 1 - G.clearT / 80);
-    G.s += speedMps(G.speedVal) * TICK * k;
-    G.y = G.clearT > 70 ? Math.abs(Math.sin((G.clearT - 70) * 0.11)) * 0.6 : 0;
+    const dur = 80;
+    if (G.clearT <= dur) {
+      const u = G.clearT / dur;
+      const frac = u * (2 - u); // integral of linear v=v0(1-u), lands on 1 at u=1
+      G.s = G.clearStartS + (G.clearStopS - G.clearStartS) * frac;
+    } else {
+      G.s = G.clearStopS;
+    }
+    G.x *= 0.95; // towards the middle of the platform
+    // PAM-32: stand still through the 180° turn, then small looping hops (the old 0.6 m bounce started mid-slide)
+    const danceStart = 80 + Math.floor(48 * 0.65);
+    if (G.clearT < danceStart) G.y = 0;
+    else {
+      const u = G.clearT - danceStart;
+      G.y = Math.abs(Math.sin(u * 0.22)) * 0.2 * Math.min(1, u / 8);
+    }
     updateFish();
-    if (G.clearT === 110) {
+    if (G.clearT === 136) {
       showOverlay('FASE CONCLUÍDA!', [
         ['TEMPO RESTANTE', String(G.time)],
         ['BÔNUS DE TEMPO', `+${G.timeBonus}`],
@@ -794,14 +1061,31 @@ onResize();
 
 const view = { s: 0, x: 0, y: 0, camX: 0 };
 
+let camOverride = null; // test/capture hook: fixed camera for promo shots
 function updateCamera(dt) {
+  if (camOverride) {
+    camera.position.set(...camOverride.pos);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(...camOverride.look);
+    return;
+  }
   const bank = playerFrame.bank || 0;
   const targetX = view.x * CAMERA_CFG.followX;
   view.camX += (targetX - view.camX) * Math.min(1, CAMERA_CFG.follow * dt);
   const lift = Math.max(0, view.y) * 0.35;
-  camera.position.set(view.camX, CAMERA_CFG.height + lift, CAMERA_CFG.back);
+  // PAM-36c: on desktop, ease from the follow cam to a slightly further
+  // framing that keeps the whole platform and both statues under the panel.
+  // Portrait/mobile keep the follow-cam framing so the centred results panel
+  // does not cover Penta (PAM-32 only raises the panel on desktop).
+  const desktopCam = window.innerWidth >= 901 && !document.documentElement.classList.contains('penguintouch-port');
+  const celeb = (G.mode === 'clear' && desktopCam) ? THREE.MathUtils.smootherstep(G.clearT, 24, 100) : 0;
+  const height = THREE.MathUtils.lerp(CAMERA_CFG.height, CELEBRATE_CAM.height, celeb);
+  const back = THREE.MathUtils.lerp(CAMERA_CFG.back, CELEBRATE_CAM.back, celeb);
+  const lookAhead = THREE.MathUtils.lerp(CAMERA_CFG.lookAhead, CELEBRATE_CAM.lookAhead, celeb);
+  const lookHeight = THREE.MathUtils.lerp(CAMERA_CFG.lookHeight, CELEBRATE_CAM.lookHeight, celeb);
+  camera.position.set(view.camX, height + lift, back);
   camera.up.set(Math.sin(-bank * 0.85), Math.cos(-bank * 0.85), 0);
-  camera.lookAt(view.x * CAMERA_CFG.lookX, CAMERA_CFG.lookHeight + Math.max(0, view.y) * 0.4, -CAMERA_CFG.lookAhead);
+  camera.lookAt(view.x * CAMERA_CFG.lookX, lookHeight + Math.max(0, view.y) * 0.4, -lookAhead);
   const slopePitch = THREE.MathUtils.clamp(-playerFrame.slope * 0.18, -0.08, 0.08);
   camera.rotateX(slopePitch);
 }
@@ -809,7 +1093,7 @@ function updateCamera(dt) {
 let lastHud = '';
 function updateHud() {
   const rest = Math.max(0, Math.ceil(dist() - 1e-6));
-  const kmh = Math.round(speedMps(G.speedVal) * 3.6 * (G.mode === 'play' && (G.action === 'run' || G.action === 'jump') ? 1 : 0));
+  const kmh = Math.round(speedMps(G.speedVal) * 3.6 * (G.mode === 'play' && (G.action === 'run' || G.action === 'jump' || flying()) ? 1 : 0));
   const pct = ((SP.max - G.speedVal) / (SP.max - SP.minWithItem)) * 100;
   const key = `${rest}|${G.time}|${G.fish}|${G.score}|${G.speedVal}|${kmh}|${G.boostTicks > 0}`;
   if (key === lastHud) return;
@@ -827,24 +1111,27 @@ function updateHud() {
 function syncPenguin(dt, alpha) {
   view.s = THREE.MathUtils.lerp(G.prevS, G.s, alpha);
   view.x = THREE.MathUtils.lerp(G.prevX, G.x, alpha);
-  view.y = THREE.MathUtils.lerp(G.prevY, G.y, alpha);
+  view.y = THREE.MathUtils.lerp(G.prevY, G.y, alpha) + (G.action === 'fly' ? G.flyEase : 0);
   // stand on the concave road (feet + contact shadow follow roadSurfaceY), with a hint of the local cross-slope
-  penguin.root.position.set(view.x, roadSurfaceY(view.x), 0);
+  penguin.root.position.set(view.x, roadSurfaceY(view.x) + objects.goalLift(view.s, view.x), 0);
   penguin.root.rotation.z = THREE.MathUtils.clamp((playerFrame.bank || 0) * 0.5 + Math.atan(roadSurfaceSlope(view.x)) * 0.6, -0.28, 0.28); // steering lean now lives (damped, subtle) in Penguin.update
-  const moving = G.mode === 'play' ? (G.action === 'run' || G.action === 'jump' ? speedMps(G.speedVal) : 0)
+  const moving = G.mode === 'play' ? (G.action === 'run' || G.action === 'jump' || flying() ? speedMps(G.speedVal) : 0)
     : G.mode === 'clear' ? speedMps(G.speedVal) * Math.max(0, 1 - G.clearT / 80) : 0;
-  const airborne = G.action === 'jump' || (G.mode === 'clear' && view.y > 0.02);
+  const airborne = G.action === 'jump' || G.action === 'flyLand'; // clear hops stay a grounded celebration pose
+  flightCloud.update((G.flyAge + alpha) / 60, view.y);
+  penguin.setPowerTint(G.yellowT > 0 && G.mode === 'play' && G.action !== 'room' ? yellowTint(G.yellowAge + alpha) : null);
   penguin.update(dt, {
     speed: moving,
     steer: G.vx,
     onGround: !airborne,
+    ride: G.action === 'fly' && G.mode === 'play',
     jumpY: view.y,
     stumble: G.action === 'stumble' ? Math.max(1e-4, G.stumbleT / STAGE1.stumbleTicks) : 0,
     knocked: G.mode === 'timeover' ? G.endT + alpha : -1, // PAM-17 fall-backwards scene
     stumbleTick: G.stumbleT,
     stumbleDir: G.stumbleDir,
     fallen: G.action === 'fall' || G.action === 'room',
-    celebrate: G.mode === 'clear' ? G.clearT / 60 : 0,
+    celebrate: G.mode === 'clear' && G.clearT >= 80 ? G.clearT + alpha : 0,
     happy: G.happyT > 0 ? 1 : 0,
   });
 }
@@ -929,9 +1216,129 @@ window.__game = {
       objects: objects.objects.filter((o) => o.s > G.s - 10).map((o) => ({ type: o.type, cat: o.cat, hitDist: o.rec.hitDist, rel: +(o.s - G.s).toFixed(1) })),
       flyingFish: objects.fish.map((f) => ({ t: f.t, relD: +f.relD.toFixed(2), h: +f.h.toFixed(2), x: +f.x.toFixed(2) })),
       capsules: objects.capsules.length,
+      capsulePos: objects.capsules.map((c) => ({ t: c.t, x: +c.x.toFixed(3), h: +c.h.toFixed(3), relD: +c.relD.toFixed(3), spawnS: c.spawnS })),
+      pentaBox: { ...PENTA_BOX },
+      heartHalf: { ...HEART_HALF },
       spawned: G.nextSpawn,
       feetFromBottom: feetFromBottom(),
+      clearT: G.clearT,
+      goalS: objects.goalS,
+      clearStopS: G.clearStopS,
     };
+  },
+  heartOverlapsPenta,
+  HEART_HALF,
+  HEART_HIT_TOL,
+  HEART_DEPTH,
+  getPentaBox: () => ({ ...PENTA_BOX }),
+  setPos({ x, y } = {}) {
+    if (x != null) G.x = G.prevX = x;
+    if (y != null) G.y = G.prevY = y;
+  },
+  /** Put Penta in the jump so the next logicTick keeps the air pose (run would zero y). */
+  startJump(t = 18) {
+    G.action = 'jump';
+    G.jumpT = t;
+    G.jumpBase = 0;
+    G.jumpSteer = 0;
+    G.y = G.prevY = jumpHeight(t);
+    return G.y;
+  },
+  /** Test hook: collect a yellow heart right now (same code path as the pickup). */
+  giveYellow() {
+    startYellow();
+    return G.yellowT;
+  },
+  /** Capture hook: fixed camera (pos, look, fov) for promo shots; call with no args to release it. */
+  shotCam(pos, look, fov) {
+    camOverride = pos ? { pos, look } : null;
+    if (pos && fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    if (!pos) { camera.fov = CAMERA_CFG.fov; camera.updateProjectionMatrix(); }
+  },
+  /** Capture hook: launch a fish from each listed crater (index into the live crater list) and freeze it at tick t. */
+  stageFish(list) {
+    const craters = objects.objects.filter((o) => o.cat === 'crater' && o.s > G.s).sort((a, b) => a.s - b.s);
+    const out = [];
+    for (const { i, t = 12, dir = 1, dx = 0 } of list) {
+      const o = craters[i];
+      if (!o) continue;
+      const f = objects.launchFish(o, G.s, dir, 0);
+      f.romStart = o.center + dx;
+      f.t = t;
+      out.push({ i, rel: +(o.s - G.s).toFixed(1), x: +o.center.toFixed(2) });
+    }
+    return out;
+  },
+  stageHeart(color = 0, t = 40, x = null) {
+    const c = objects.spawnCapsule(xNorm(), G.s);
+    objects.setCapsuleColor(c, color);
+    c.t = t;
+    if (x != null) { c.startX = x; c.dir = 0; }
+    return { startX: c.startX, dir: c.dir };
+  },
+  /** Capture hook: spawn every obstacle that would appear within `n` more DIST (promo shots). */
+  stageAhead(n = 60) {
+    spawnUpTo(dist() - n);
+    for (const o of objects.objects) {
+      o.spawnTick = -100;
+      if (o.rec.fishLaunchDist != null) o.fishLaunched = true;
+    }
+  },
+  /** Capture hook: move the n-th upcoming obstacle (sorted by distance) to `rel` metres ahead of Penta. */
+  stagePlace(list) {
+    const objs = objects.objects.filter((o) => o.s > G.s - 1).sort((a, b) => a.s - b.s);
+    for (const { i, rel, x } of list) {
+      const o = objs[i];
+      if (!o) continue;
+      o.s = G.s + rel;
+      if (x != null) o.center = x;
+    }
+  },
+  clearHearts() {
+    for (const c of [...objects.capsules]) objects.removeCapsule(c);
+  },
+  listObjects: () => objects.objects.filter((o) => o.s > G.s - 5).map((o) => ({ type: o.type, cat: o.cat, rel: +(o.s - G.s).toFixed(1), x: +o.center.toFixed(2), fish: o.rec.fishLaunchDist != null })),
+  /** Test hook: collect a cyan heart right now (same code path as the pickup). */
+  giveCyan() {
+    startFly();
+    return G.flyT;
+  },
+  get cyan() {
+    return {
+      ticks: G.flyT,
+      age: G.flyAge,
+      px: G.flyPx,
+      y: G.y,
+      action: G.action,
+      cloud: flightCloud.visible,
+      music: !!(AE && AE.powerPlaying),
+    };
+  },
+  /** Test hook: set the flight state (height in ROM px / ticks left). */
+  setCyan({ px, ticks } = {}) {
+    if (px != null) { G.flyPx = px; G.y = G.prevY = flyY(px); G.flyEase = 0; }
+    if (ticks != null) G.flyT = ticks;
+  },
+  /** Test hook: spawn a heart (colour: 0 magenta, 1 light green, 2 cyan, 3 yellow) at Penta's side. */
+  spawnHeart(color = HEART_COLOR.YELLOW) {
+    const c = objects.spawnCapsule(xNorm(), G.s);
+    objects.setCapsuleColor(c, color);
+    return c.colorIndex;
+  },
+  /** Test hook: colour index of every floating heart. */
+  capsuleColors: () => objects.capsules.map((c) => c.colorIndex),
+  get yellow() {
+    return {
+      ticks: G.yellowT,
+      age: G.yellowAge,
+      tint: G.yellowT > 0 ? '#' + yellowTint(G.yellowAge).getHexString() : null,
+      shield: MSX_CFG.yellowShield,
+      music: !!(AE && AE.powerPlaying),
+      musicReady: !!(AE && AE.powerReady),
+    };
+  },
+  set yellowShield(v) {
+    MSX_CFG.yellowShield = !!v;
   },
   setGod(on = true) {
     G.god = !!on;
@@ -939,6 +1346,7 @@ window.__game = {
   /** Teleport to a DIST value (fresh run state), spawning what the ROM would show there. */
   warpTo(d, { speedVal = SP.start, x = 0 } = {}) {
     objects.reset();
+    flightCloud.hide();
     const god = G.god;
     G = newGame();
     G.god = god;

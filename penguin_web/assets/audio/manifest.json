@@ -14,10 +14,8 @@
     "durationSec": 71.96666666666667,
     "tempoBpm": 128.57142857142858,
     "psg": {
-      "available": false,
       "ogg": "assets/audio/stage1_psg.ogg",
-      "mp3": "assets/audio/stage1_psg.mp3",
-      "note": "Original Konami PSG track. Not in the public repo. Drop stage1_psg.ogg and/or stage1_psg.mp3 (and optionally stage1_psg_regs.bin) into this folder locally, then set available to true on that machine only. Leave available false in git so the public build never requests the files."
+      "mp3": "assets/audio/stage1_psg.mp3"
     },
     "regs": "assets/audio/stage1_psg_regs.bin",
     "channels": {
@@ -39,13 +37,21 @@
     "suno": {
       "ogg": "assets/audio/stage1_suno.ogg",
       "mp3": "assets/audio/stage1_suno.mp3",
-      "source": "Saulo's realistic Stage 1 version made in Suno (incoming/stage1_suno.mp3, 79.44 s) \u2014 trimmed at the loop end with a 120 ms equal-power crossfade baked in",
-      "totalSamples": 2897579,
-      "loopStartSec": 24.857006802721088,
-      "loopEndSec": 65.70473922902494,
-      "loopLenSec": 40.84773242630386,
-      "loopBeats": 88,
+      "title": "Run With Me",
+      "artist": "Saulofp.AI",
+      "source": "work/incoming/stage1_music_saulo.mp3 (Suno, https://suno.com/song/5b9404c4-776b-4cc0-ac93-196685336644). Binary files are not mirrored to gh_export until Saulo approves.",
+      "sampleRate": 44100,
+      "channels": 2,
+      "totalSamples": 1982784,
+      "durationSec": 44.96108843537415,
+      "loopStartSec": 8.02249433106576,
+      "loopEndSec": 44.955283446712016,
+      "loopLenSec": 36.93278911564626,
+      "loopBeats": 80,
       "tempoBpm": 129.2,
+      "crossfadeMs": 120,
+      "lufs": -14.0,
+      "truePeakDbtp": -1.5,
       "default": true
     },
     "fm": {
@@ -69,5 +75,23 @@
         "PSG": "noise hi-hat + snare"
       }
     }
+  },
+  "yellowInvincible": {
+    "title": "Level Up Now",
+    "artist": "Saulofp.AI",
+    "source": "work/incoming/yellow_invincible_saulo.mp3 (Suno, https://suno.com/song/a0414485-2c85-49bc-9958-39bef21efeba). Binary files are not mirrored to gh_export until Saulo approves.",
+    "ogg": "assets/audio/yellow_invincible.ogg",
+    "mp3": "assets/audio/yellow_invincible.mp3",
+    "sampleRate": 44100,
+    "channels": 2,
+    "totalSamples": 988597,
+    "durationSec": 22.417165532879817,
+    "loopStartSec": 7.221360544217687,
+    "loopEndSec": 22.411360544217686,
+    "loopLenSec": 15.19,
+    "crossfadeMs": 120,
+    "lufs": -14.07,
+    "truePeakDbtp": -1.5,
+    "usedIn": "all three music modes (psg / fm / suno) during the yellow-heart power"
   }
 }

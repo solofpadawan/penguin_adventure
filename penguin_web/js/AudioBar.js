@@ -1,21 +1,10 @@
 /*
  * Bottom bar (Hinotori / King's Valley 2 web-remake mould): MÚSICA ORIGINAL (PSG) | REMASTER (FM Mega Drive) | REALISTA (Suno) · SOM · TELA CHEIA.
  * Captions/tooltips in pt-BR, English when the browser language is not Portuguese (labels *_en in AudioEngine).
- * ?lang=pt or ?lang=en overrides the browser. ORIGINAL is hidden unless the optional PSG files loaded.
  * Auto-hides after 2.5 s without mouse movement (body.idle), wakes on mousemove / touch.
  * Buttons never take focus (keyboard stays with the game) and their clicks never reach the start gate / canvas.
  * Keys: M = som on/off, F = tela cheia.
  */
-/** pt-BR unless the browser (or ?lang=) is something else. ?lang=pt / ?lang=en wins. */
-function uiEnglish() {
-  let tag = navigator.language || 'pt-BR';
-  try {
-    const q = new URLSearchParams(location.search).get('lang');
-    if (q) tag = q;
-  } catch (e) { /* no location in odd hosts */ }
-  return !/^pt/i.test(tag);
-}
-
 export function installAudioBar(AE) {
   const L0 = (AE && AE.labels) || {
     psg: { caption: 'ORIGINAL', title: 'Música original do MSX (PSG)' },
@@ -23,7 +12,7 @@ export function installAudioBar(AE) {
     suno: { caption: 'REALISTA', title: 'Música realista (versão Suno)' },
     group: 'MÚSICA',
   };
-  const en = uiEnglish();
+  const en = !/^pt/i.test(navigator.language || 'pt-BR');
   const pick = (o) => ({ caption: (en && o.caption_en) || o.caption, title: (en && o.title_en) || o.title });
   const L = { psg: pick(L0.psg), fm: pick(L0.fm || { caption: 'REMASTER', title: 'Remaster FM (YM2612)' }), suno: pick(L0.suno), group: (en && L0.group_en) || L0.group };
   const fsOK = document.fullscreenEnabled;
@@ -40,15 +29,17 @@ export function installAudioBar(AE) {
   document.body.appendChild(bar);
 
   const trackBtns = [...bar.querySelectorAll('button[data-m]')];
-  const psgBtn = bar.querySelector('button[data-m="psg"]');
   const muteBtn = bar.querySelector('#bMute');
-  // ORIGINAL stays hidden until AudioEngine confirms the optional PSG files decoded.
+  // Hide a mode whose files are absent (PSG in the public repo; REALISTA too until the Suno
+  // binaries are approved for git). Saulo-PC has all three, so every button stays visible.
   const syncOptional = () => {
-    if (!psgBtn) return;
-    const on = !!(AE && AE.ready && typeof AE.has === 'function' && AE.has('psg'));
-    psgBtn.hidden = !on;
-    psgBtn.disabled = !on;
-    if (!on) psgBtn.classList.remove('on');
+    if (!(AE && AE.ready && typeof AE.has === 'function')) return;
+    trackBtns.forEach((b) => {
+      const on = AE.has(b.dataset.m);
+      b.hidden = !on;
+      b.disabled = !on;
+      if (!on) b.classList.remove('on');
+    });
   };
   const paint = () => {
     const tr = AE ? AE.track : 'suno';

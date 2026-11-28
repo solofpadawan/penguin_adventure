@@ -1,5 +1,5 @@
 {
- "source": "Penguin Adventure (MSX, Konami 1986) RC-743 — AY-3-8910 register capture in openMSX 20 (C-BIOS MSX1 JP, NTSC 60 Hz)",
+ "source": "Penguin Adventure (MSX, Konami 1986) RC-743 \u2014 AY-3-8910 register capture in openMSX 20 (C-BIOS MSX1 JP, NTSC 60 Hz)",
  "requestEntry": "bank0 0x413A/0x4145 -> sound driver bank 0x0E 0x86BA (A = sound id)",
  "sfx": {
   "jump": {
@@ -176,7 +176,7 @@
    "peakDbfs": -1.5
   },
   "warp": {
-   "event": "entering the WARP (secret ice cave) — jingle 0xC5",
+   "event": "entering the WARP (secret ice cave) \u2014 jingle 0xC5",
    "romId": "0xC5",
    "channel": "PSG A+B+C (jingle replaces BGM)",
    "capturedFrom": "cap_t frames 2882-3064",
@@ -188,7 +188,7 @@
    "peakDbfs": -1.5
   },
   "shop": {
-   "event": "entering a BARTER shop room — room music 0x92 (intro, faded)",
+   "event": "entering a BARTER shop room \u2014 room music 0x92 (intro, faded)",
    "romId": "0x92",
    "channel": "PSG A+B+C (jingle replaces BGM)",
    "capturedFrom": "r_0_113_1 frames 1559-1644",
@@ -198,6 +198,30 @@
    "bytes": 34440,
    "sampleRate": 22050,
    "peakDbfs": -1.5
+  },
+  "yellow_pick": {
+   "romId": "0x28",
+   "event": "yellow heart collected (ROM 03:B359, then 0x5C)",
+   "durationSec": 0.924,
+   "file": "assets/sfx/yellow_pick.wav",
+   "sampleRate": 22050,
+   "capturedFrom": "work/yellow/run_clean.log.regs frames 472-525 (openMSX 20, yellow heart poked at Penta)"
+  },
+  "yellow_warn": {
+   "romId": "0x1B",
+   "event": "warning blip every 16 ticks while yellow remaining < 128 ticks (ROM 02:92CE)",
+   "durationSec": 0.331,
+   "file": "assets/sfx/yellow_warn.wav",
+   "sampleRate": 22050,
+   "capturedFrom": "work/yellow/run_clean.log.regs frames 1520-1537 (openMSX 20, yellow heart poked at Penta)"
+  },
+  "cyan_land": {
+   "romId": "0x20",
+   "event": "Penta touches down after the cyan-heart flight (ROM 02:9FC9 state 0x11)",
+   "durationSec": 0.044,
+   "file": "assets/sfx/cyan_land.wav",
+   "sampleRate": 22050,
+   "capturedFrom": "work/cyan/run_nokeys.log.regs frame 572 (openMSX 20)"
   }
  }
 }

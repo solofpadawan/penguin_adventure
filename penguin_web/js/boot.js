@@ -13,45 +13,27 @@ loader.task('fish', 'Modelo 3D do Peixe (fish.glb)', 2);
 loader.task('spruce', 'Floresta 3D — Pinheiros (spruce.glb)', 1.5);
 loader.task('textures', 'Texturas PBR & Terreno (dirt_albedo · dirt_normal · dirt_orm · verge_normal…)', 2);
 loader.task('shaders', 'Iluminação Cinematográfica (IBL / Shaders & pré-compilação WebGL)', 2);
-const audio = loader.task('audio', 'Áudio (trilha sonora + efeitos MSX)', 3);
+const audio = loader.task('audio', 'Áudio (PSG / FM Mega Drive / Suno + Efeitos MSX)', 3);
 const AE = window.AudioEngine || null; // classic script js/AudioEngine.js, loaded before this module
 installAudioBar(AE);
 SfxEngine.linkMute(AE);
 
-/**
- * Soundtrack modes to prefetch. The original Konami PSG files are optional: when
- * manifest stage1.psg.available is false they are not requested at all (a 404 would
- * show up as a console error even if the rejection is caught).
- */
-async function soundtrackModes() {
-  const modes = ['fm', 'suno'];
-  try {
-    const manUrl = new URL('../assets/audio/manifest.json', import.meta.url).href;
-    const res = await fetch(manUrl, { cache: 'force-cache' });
-    if (!res.ok) return modes;
-    const man = await res.json();
-    const psg = man.stage1 && man.stage1.psg;
-    if (psg && psg.available !== false) modes.unshift('psg');
-  } catch (e) { /* AudioEngine.load reports a broken manifest */ }
-  return modes;
-}
-
-/** Download the shipped soundtrack files with real byte progress (fills the HTTP cache), then let AudioEngine decode them. */
+/** Download the three soundtrack files with real byte progress (fills the HTTP cache), then let AudioEngine decode them. */
 async function loadAudio() {
   if (!AE) throw new Error('AudioEngine.js não carregou');
   const probe = document.createElement('audio');
   const ext = probe.canPlayType('audio/ogg; codecs="vorbis"') ? 'ogg' : 'mp3';
-  const modes = await soundtrackModes();
-  const urls = modes.map((m) => new URL(`../assets/audio/stage1_${m}.${ext}`, import.meta.url).href);
-  const got = urls.map(() => 0);
-  const tot = urls.map(() => 0);
+  const build = (document.querySelector('meta[name="build"]') || {}).content || '';
+  const bust = (href) => { const u = new URL(href, location.href); if (build) u.searchParams.set('v', build); return u.href; };
+  const urls = ['psg', 'fm', 'suno'].map((m) => bust(new URL(`../assets/audio/stage1_${m}.${ext}`, import.meta.url).href));
+  const got = [0, 0, 0];
+  const tot = [0, 0, 0];
   const paint = () => {
-    if (!tot.length || tot.some((n) => !n)) return;
-    const T = tot.reduce((a, b) => a + b, 0);
-    const G = got.reduce((a, b) => a + b, 0);
+    const T = tot[0] && tot[1] && tot[2] ? tot[0] + tot[1] + tot[2] : 0;
+    const G = got[0] + got[1] + got[2];
     if (T) audio.progress((0.8 * G) / T, `${(G / 1048576).toFixed(1)}/${(T / 1048576).toFixed(1)} MB (${ext})`);
   };
-  audio.start(`${modes.map((m) => 'stage1_' + m).join(' + ')} (.${ext})`);
+  audio.start(`stage1_psg + stage1_fm + stage1_suno (.${ext})`);
   await Promise.all(
     urls.map((u, i) =>
       fetchWithProgress(u, (f, g, t) => {
@@ -61,15 +43,16 @@ async function loadAudio() {
       }, { cache: 'force-cache' }).catch((e) => console.warn('[audio] prefetch', e)),
     ),
   );
-  audio.progress(0.8, 'efeitos MSX (11 × WAV)…');
-  const sfxDone = SfxEngine.load((f, name) => audio.progress(0.8 + 0.08 * f, `efeitos MSX ${Math.round(f * 11)}/11 · ${name}`)).catch((e) =>
+  // Saulo's yellow-heart track (gitignored in the public mirror). A 404 is fine: playPower is a no-op.
+  await fetch(bust(new URL(`../assets/audio/yellow_invincible.${ext}`, import.meta.url).href), { cache: 'force-cache' }).catch(() => {});
+  audio.progress(0.8, 'efeitos MSX…');
+  const sfxDone = SfxEngine.load((f, name) => audio.progress(0.8 + 0.08 * f, `efeitos MSX ${Math.round(f * SfxEngine.names.length)}/${SfxEngine.names.length} · ${name}`)).catch((e) =>
     console.warn('[sfx]', e),
   );
   await sfxDone;
-  audio.progress(0.9, `decodificando ${modes.join(' + ')} (Web Audio)…`);
+  audio.progress(0.9, 'decodificando PSG + FM + Suno (Web Audio)…');
   await AE.load();
-  const loaded = ['psg', 'fm', 'suno'].filter((id) => AE.has && AE.has(id));
-  audio.done(`${(loaded.join(' + ') || 'sem trilha')} + ${SfxEngine.ready ? SfxEngine.names.length : 0} efeitos MSX`);
+  audio.done(`PSG + FM + Suno + ${SfxEngine.ready ? SfxEngine.names.length : 0} efeitos MSX`);
 }
 
 loader.onStart(() => {

@@ -19,6 +19,33 @@ function loadTex(name, { srgb = true, repeatU = 1, aniso = 8 } = {}) {
   return t;
 }
 
+
+/** Lift tree (and other) shadows on the dirt road only, as a fraction of their darkness.
+ *  0.25 ≈ 25% less dark (Saulo: slightly lighter, 20–30% — holes must read, shadows must still be visible).
+ *  The grass verge, forest floor, and Penta's contact-shadow blob are left alone. */
+export const ROAD_SHADOW_LIGHTEN = 0.25;
+
+function applyRoadShadowFloor(material, lighten = ROAD_SHADOW_LIGHTEN) {
+  material.userData.roadShadowLighten = lighten;
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (typeof prev === 'function') prev(shader, renderer);
+    shader.uniforms.roadShadowLighten = { value: material.userData.roadShadowLighten };
+    shader.fragmentShader =
+      'uniform float roadShadowLighten;\n' +
+      shader.fragmentShader.replace(
+        '#include <shadowmap_pars_fragment>',
+        THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll(
+          'return mix( 1.0, shadow, shadowIntensity );',
+          'return mix( 1.0, shadow, shadowIntensity * (1.0 - roadShadowLighten) );',
+        ),
+      );
+  };
+  // Keep this variant out of the shared MeshStandardMaterial program cache.
+  const prevKey = material.customProgramCacheKey.bind(material);
+  material.customProgramCacheKey = () => `${prevKey()}|roadShadowLighten:${material.userData.roadShadowLighten}`;
+}
+
 function allocMesh(rows, cols, material, yOffset = 0) {
   const vertexCount = (rows + 1) * (cols + 1);
   const positions = new Float32Array(vertexCount * 3);
@@ -139,6 +166,7 @@ export class Road {
     );
 
     for (const m of [this.roadMesh, this.leftVerge, this.rightVerge, this.leftFloor, this.rightFloor]) m.receiveShadow = true;
+    applyRoadShadowFloor(this.roadMesh.material);
     // the road skips pixels marked by a crevasse "opening" (stencil 1), so the 3D trench below shows through
     const rm = this.roadMesh.material;
     rm.stencilWrite = true;

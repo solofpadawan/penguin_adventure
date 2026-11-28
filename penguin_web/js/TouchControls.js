@@ -9,7 +9,6 @@
  * Shown on touch devices only: (pointer: coarse) at load, or after the first touch
  * (a laptop that also has a touch screen hides them again at the first real key
  * press). ?touch=1 forces them on, ?touch=0 off. Never on a plain desktop.
- * The rotate hint is English when the browser language is not Portuguese; ?lang=pt / ?lang=en overrides it.
  *
  * Nothing here knows the game: every control only presses the same logical keys
  * the keyboard presses, through Input.set (OR-ed with the real keyboard).
@@ -172,12 +171,7 @@ export function installTouchControls(input) {
     const small = Math.max(32, Math.min(44, Math.min(vw, vh) * 0.095));
     const land = vw > vh * 1.02;
     for (const id in R) delete R[id];
-    let tag = navigator.language || 'pt-BR';
-    try {
-      const lang = new URLSearchParams(location.search).get('lang');
-      if (lang) tag = lang;
-    } catch (e) { /* ignore */ }
-    const en = !/^pt/i.test(tag);
+    const en = !/^pt/i.test(navigator.language || 'pt-BR');
     if (hintEl) hintEl.querySelector('span').textContent = en
       ? 'Rotate your device to landscape'
       : 'Vire o aparelho para a horizontal';
