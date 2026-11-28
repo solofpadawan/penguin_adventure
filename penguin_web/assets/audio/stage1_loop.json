@@ -1,0 +1,19 @@
+{
+  "introFrames": 1344,
+  "loopFrames": 2974,
+  "totalFrames": 4318,
+  "frameRate": 60,
+  "sampleRate": 44100,
+  "loopStartSec": 22.4,
+  "loopEndSec": 71.96666666666667,
+  "tempoBpm": 128.57142857142858,
+  "drumCounts": {
+    "hat": 265,
+    "snare": 30
+  },
+  "noteCounts": {
+    "A": 351,
+    "B": 251,
+    "C": 1243
+  }
+}

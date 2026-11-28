@@ -1,0 +1,16 @@
+{
+  "name": "penguin-adventure",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Saulo Padovan",
+  "description": "Penguin Adventure 3D — hobby remake em HTML5/Three.js da fase 1 (Trilha da Floresta). Pasta estática penguin_web/, sem build para jogar.",
+  "scripts": {
+    "vendor": "mkdir -p penguin_web/vendor && cp node_modules/three/build/three.module.js penguin_web/vendor/three.module.js && sed \"s#from 'three';#from './three.module.js';#; s#from '../utils/BufferGeometryUtils.js';#from './BufferGeometryUtils.js';#\" node_modules/three/examples/jsm/loaders/GLTFLoader.js > penguin_web/vendor/GLTFLoader.js && sed \"s#from 'three';#from './three.module.js';#\" node_modules/three/examples/jsm/utils/BufferGeometryUtils.js > penguin_web/vendor/BufferGeometryUtils.js",
+    "build:penta": "python3 tools/build-penta.py http://127.0.0.1:8799/tools/build-penta.html penguin_web/assets/models/penta.glb  # requires: python3 -m http.server 8799 at project root",
+    "build:fish": "python3 tools/build-penta.py http://127.0.0.1:8799/tools/build-fish.html penguin_web/assets/models/fish.glb  # requires: python3 -m http.server 8799 at project root"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  }
+}

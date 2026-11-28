@@ -1,0 +1,203 @@
+{
+ "source": "Penguin Adventure (MSX, Konami 1986) RC-743 — AY-3-8910 register capture in openMSX 20 (C-BIOS MSX1 JP, NTSC 60 Hz)",
+ "requestEntry": "bank0 0x413A/0x4145 -> sound driver bank 0x0E 0x86BA (A = sound id)",
+ "sfx": {
+  "jump": {
+   "event": "jump start (ROM 02:96F9 state 0 -> E203=1); also used by the ROM when climbing out of a crevasse",
+   "romId": "0x03",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "cap_a frames 414-434",
+   "instances": 1488,
+   "instanceLengthsFrames": {
+    "3": 1,
+    "19": 5,
+    "20": 1222,
+    "21": 158,
+    "22": 3,
+    "73": 56,
+    "74": 11,
+    "75": 1,
+    "125": 8,
+    "126": 16,
+    "127": 4,
+    "128": 1,
+    "179": 2
+   },
+   "context": "D=0600 TIME=0200 M=5 E203=1 X=112 FISHN=0000 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/jump.wav",
+   "durationSec": 0.375,
+   "bytes": 16570,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "stumble": {
+   "event": "stumble on a crack / crater / crevasse edge (ROM 02:98B0, E203=3): 0x07 trip, then 0x08 and 2x 0x09 while pushed sideways",
+   "romId": "0x07+0x08+0x09",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "cap_a frames 789-870",
+   "instances": 281,
+   "instanceLengthsFrames": {
+    "21": 1,
+    "33": 1,
+    "78": 6,
+    "79": 116,
+    "80": 20,
+    "81": 130,
+    "82": 7
+   },
+   "context": "D=0555 TIME=0190 M=5 E203=3 X=39 FISHN=0000 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/stumble.wav",
+   "durationSec": 1.399,
+   "bytes": 61750,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "fall": {
+   "event": "fall into a crevasse (ROM 01:7383, E203=4)",
+   "romId": "0x0B",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "cap_a frames 3726-3739",
+   "instances": 57,
+   "instanceLengthsFrames": {
+    "13": 53,
+    "14": 4
+   },
+   "context": "D=0225 TIME=0109 M=5 E203=4 X=123 FISHN=0007 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/fall.wav",
+   "durationSec": 0.256,
+   "bytes": 11330,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "fish": {
+   "event": "fish caught (ROM 03:B3F3 fish/penguin overlap, fish counter E089 += 1)",
+   "romId": "0x0C",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "cap_a frames 1064-1071",
+   "instances": 268,
+   "instanceLengthsFrames": {
+    "7": 239,
+    "8": 20,
+    "11": 3,
+    "47": 1,
+    "49": 2,
+    "53": 1,
+    "54": 1,
+    "91": 1
+   },
+   "context": "D=0535 TIME=0182 M=5 E203=1 X=64 FISHN=0001 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/fish.wav",
+   "durationSec": 0.164,
+   "bytes": 7272,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "capsule": {
+   "event": "floating capsule collected (ROM 03:B313)",
+   "romId": "0x26",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "r_53_0_2 frames 1823-1850",
+   "instances": 7,
+   "instanceLengthsFrames": {
+    "27": 5,
+    "28": 2
+   },
+   "context": "D=0443 TIME=0161 M=5 E203=1 X=204 FISHN=0001 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/capsule.wav",
+   "durationSec": 0.491,
+   "bytes": 21702,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "capsule_cycle": {
+   "event": "capsule colour cycles when Penta lands while a capsule floats (ROM 03:BBD6)",
+   "romId": "0x0D",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "cap_a frames 1392-1403",
+   "instances": 199,
+   "instanceLengthsFrames": {
+    "11": 164,
+    "12": 35
+   },
+   "context": "D=0507 TIME=0173 M=5 E203=0 X=169 FISHN=0001 C0=2 BD=0 A2=0",
+   "file": "assets/sfx/capsule_cycle.wav",
+   "durationSec": 0.22,
+   "bytes": 9756,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "time_low": {
+   "event": "TIME warning: TIME < 15 on even values (ROM 02:921B)",
+   "romId": "0x19",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "cap_t frames 906-930",
+   "instances": 27,
+   "instanceLengthsFrames": {
+    "24": 14,
+    "88": 3,
+    "89": 2,
+    "153": 1,
+    "154": 2,
+    "217": 1,
+    "281": 1,
+    "346": 1,
+    "411": 1,
+    "475": 1
+   },
+   "context": "D=0553 TIME=0014 M=5 E203=1 X=99 FISHN=0000 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/time_low.wav",
+   "durationSec": 0.399,
+   "bytes": 17620,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "clear": {
+   "event": "GOAL (0x86) followed by the Stage Clear fanfare (0xB0)",
+   "romId": "0x86",
+   "channel": "PSG A+B+C (jingle replaces BGM)",
+   "capturedFrom": "cap_a frames 5817-6227",
+   "context": "D=0000 TIME=0051 M=6 E203=0 X=95 FISHN=0010 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/clear.wav",
+   "durationSec": 6.764,
+   "bytes": 298324,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "time_over": {
+   "event": "TIME reaches 0: miss sting (0x8C) + 0x8F",
+   "romId": "0x8C",
+   "channel": "PSG A+B+C (jingle replaces BGM)",
+   "capturedFrom": "cap_t frames 1401-1519",
+   "context": "D=0506 TIME=0000 M=5 E203=21 X=169 FISHN=0001 C0=2 BD=0 A2=0",
+   "file": "assets/sfx/time_over.wav",
+   "durationSec": 1.322,
+   "bytes": 58344,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "warp": {
+   "event": "entering the WARP (secret ice cave) — jingle 0xC5",
+   "romId": "0xC5",
+   "channel": "PSG A+B+C (jingle replaces BGM)",
+   "capturedFrom": "cap_t frames 2882-3064",
+   "context": "D=0365 TIME=0168 M=8 E203=16 X=166 FISHN=0003 C0=0 BD=0 A2=1",
+   "file": "assets/sfx/warp.wav",
+   "durationSec": 2.756,
+   "bytes": 121596,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop": {
+   "event": "entering a BARTER shop room — room music 0x92 (intro, faded)",
+   "romId": "0x92",
+   "channel": "PSG A+B+C (jingle replaces BGM)",
+   "capturedFrom": "r_0_113_1 frames 1559-1644",
+   "context": "D=0483 TIME=0168 M=12 E203=18 X=29 FISHN=0001 C0=1 BD=0 A2=3",
+   "file": "assets/sfx/shop.wav",
+   "durationSec": 0.78,
+   "bytes": 34440,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  }
+ }
+}

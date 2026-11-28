@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Build Fish GLB</title></head>
+<body>
+<script type="importmap">{ "imports": { "three": "../penguin_web/vendor/three.module.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFExporter } from '../node_modules/three/examples/jsm/exporters/GLTFExporter.js';
+import { buildFish } from './fish-model.js';
+try {
+  const root = buildFish();
+  const scene = new THREE.Scene();
+  scene.add(root);
+  const exporter = new GLTFExporter();
+  const glb = await exporter.parseAsync(scene, { binary: true, onlyVisible: true, maxTextureSize: 2048 });
+  const bytes = new Uint8Array(glb);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  window.__glb = btoa(bin);
+  window.__done = true;
+} catch (e) {
+  console.error(e);
+  window.__err = String(e && e.stack || e);
+  window.__done = true;
+}
+</script>
+</body></html>

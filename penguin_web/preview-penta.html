@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<title>Penta 3D — Turnaround</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dcecf8; font-family: 'Segoe UI', Arial, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #labels { position: fixed; inset: 0; pointer-events: none; display: flex; }
+  #labels div { flex: 1; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5vh; font-weight: 800; letter-spacing: 0.08em; color: #23324a; font-size: 18px; }
+  #title { position: fixed; top: 14px; left: 0; right: 0; text-align: center; font-weight: 900; color: #1c2a44; font-size: 22px; letter-spacing: 0.06em; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title">PENTA 3D — TURNAROUND (penta.glb)</div>
+<div id="labels"><div>FRENTE</div><div>3/4 FRENTE</div><div>PERFIL</div><div>TRASEIRA</div></div>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.setScissorTest(true);
+
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x9aa7b8, 1.25));
+const key = new THREE.DirectionalLight(0xfff4e6, 2.2); key.position.set(2.5, 4, 4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xcfe6ff, 1.4); rim.position.set(-3, 2.5, -3.5); scene.add(rim);
+const fillL = new THREE.DirectionalLight(0xffffff, 0.6); fillL.position.set(-4, 1, 2); scene.add(fillL);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(0.75, 48), new THREE.MeshBasicMaterial({ color: 0xbcd3e6, transparent: true, opacity: 0.55 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = 0.001; scene.add(floor);
+
+const views = [0, Math.PI / 4, Math.PI / 2, Math.PI];
+const cam = new THREE.PerspectiveCamera(24, 1, 0.1, 50);
+const params = new URLSearchParams(location.search);
+const pose = params.get('pose');
+
+new GLTFLoader().load('./assets/models/penta.glb', (gltf) => {
+  const root = gltf.scene;
+  scene.add(root);
+  if (pose === 'flap') {
+    root.getObjectByName('Wing_L_Pivot').rotation.z = 1.1;
+    root.getObjectByName('Wing_R_Pivot').rotation.z = -1.1;
+  }
+  const beakPivot = root.getObjectByName('LowerBeakPivot');
+  if (beakPivot && params.get('mouth')) beakPivot.rotation.x = parseFloat(params.get('mouth'));
+  const info = [];
+  root.traverse((o) => { if (o.name) info.push(o.name + (o.isMesh ? ' [mesh]' : '')); });
+  window.__nodes = info;
+  function render() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    const vw = w / views.length;
+    views.forEach((a, i) => {
+      renderer.setViewport(i * vw, 0, vw, h);
+      renderer.setScissor(i * vw, 0, vw, h);
+      renderer.setClearColor(i % 2 ? 0xd4e7f6 : 0xdcedf9, 1);
+      renderer.clear();
+      cam.aspect = vw / h; cam.updateProjectionMatrix();
+      const zoom = params.get('zoom') === '1';
+      const d = zoom ? 2.0 : 4.7;
+      cam.position.set(Math.sin(a) * d, zoom ? 0.72 : 0.7, Math.cos(a) * d);
+      cam.lookAt(0, zoom ? 0.66 : 0.47, 0);
+      key.position.set(Math.sin(a + 0.6) * 4, 4, Math.cos(a + 0.6) * 4);
+      rim.position.set(-Math.sin(a + 0.9) * 3.5, 2.5, -Math.cos(a + 0.9) * 3.5);
+      renderer.render(scene, cam);
+    });
+  }
+  render();
+  window.addEventListener('resize', render);
+  window.__ready = true;
+}, undefined, (e) => { console.error(e); });
+</script>
+</body>
+</html>

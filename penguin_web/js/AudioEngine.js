@@ -1,0 +1,444 @@
+// Penguin Adventure audio engine.
+// Preloads Stage 1 Forest in three modes (Original MSX PSG / Remaster Mega Drive FM / Realistic Suno),
+// unlocks Web Audio on the first user gesture, loops the exact ROM loop
+// point with AudioBufferSourceNode (zero gap), and crossfades instantly
+// between 'psg', 'fm' and 'suno' while keeping musical position in sync.
+//
+// Public surface:
+//   AudioEngine.load(baseUrl?)  -> Promise
+//   AudioEngine.unlock()        -> Promise  (also called automatically)
+//   AudioEngine.play()          // start (or resume) from the beginning
+//   AudioEngine.setTrack('psg'|'fm'|'suno')
+//   AudioEngine.setMuted(boolean)
+//   AudioEngine.toggleMuted()
+//   AudioEngine.stop()
+//   AudioEngine.seek(seconds)
+//   AudioEngine.position()      // current musical time in seconds
+//   getters: ready, track, muted, playing, loopStart, loopEnd
+//
+// Default track is 'suno' (REALISTA), persisted as 'penguin-audio-track-v2'.
+// 'fm' (REMASTER) is the Mega Drive YM2612 + SN76489 version (synth lead, alg 5); it shares the PSG loop (22.4 s -> 71.967 s).
+// A saved 'remaster' maps to 'fm'; a saved 'mod' (old tracker version) falls back to 'suno'.
+// Mute persisted as 'penguin-audio-muted'.
+//
+// The original Konami PSG files (stage1_psg.ogg / .mp3 / stage1_psg_regs.bin) are not in the
+// public tree. manifest stage1.psg.available === false skips them entirely (no request, no
+// console error) and the ORIGINAL button stays hidden. Set available to true only where those
+// files have been dropped in locally; a failed fetch still resolves to "absent" instead of
+// rejecting the FM / Suno load.
+
+(function (global) {
+  const DEFAULT_MANIFEST = 'assets/audio/manifest.json';
+  const STORAGE_TRACK = 'penguin-audio-track-v2';
+  const TRACKS = ['psg', 'fm', 'suno'];
+  const ALIASES = { original: 'psg', psg: 'psg', remaster: 'fm', fm: 'fm', ym2612: 'fm', megadrive: 'fm', mod: 'suno', realista: 'suno', realistic: 'suno', suno: 'suno' };
+  const normTrack = (m) => ALIASES[String(m || '').toLowerCase()] || (TRACKS.includes(m) ? m : 'suno');
+  const STORAGE_MUTED = 'penguin-audio-muted';
+  const XFADE = 0.04; // 40 ms instant-but-smooth switch
+  const EXPECTED_RATES = [44100];
+
+  function stored(key, fallback) {
+    try {
+      const v = localStorage.getItem(key);
+      if (v === null || v === undefined) return fallback;
+      return v;
+    } catch (e) {
+      return fallback;
+    }
+  }
+  function store(key, val) {
+    try { localStorage.setItem(key, val); } catch (e) { /* private mode */ }
+  }
+
+  const listeners = { track: [], mute: [], ready: [] };
+  function emit(kind, payload) {
+    const list = listeners[kind] || [];
+    for (const fn of list) {
+      try { fn(payload); } catch (e) { console.warn('AudioEngine listener', e); }
+    }
+  }
+
+  const state = {
+    ready: false,
+    loading: null,
+    ctx: null,
+    master: null,
+    muteGain: null,
+    buffers: { psg: null, fm: null, suno: null },
+    loops: { psg: null, fm: null, suno: null }, // per-track { start, end, total }
+    manifest: null,
+    loopStart: 22.4,
+    loopEnd: 71.9666666667,
+    track: normTrack(stored(STORAGE_TRACK, 'suno')),
+    muted: stored(STORAGE_MUTED, '0') === '1',
+    playing: false,
+    // timing: origin is ctx.currentTime when the current source started,
+    // offset is the musical position at that moment.
+    startedAt: 0,
+    startOffset: 0,
+    source: null,
+    gain: null,
+    pendingGestures: false,
+  };
+
+  function ctx() {
+    if (state.ctx) return state.ctx;
+    const AC = global.AudioContext || global.webkitAudioContext;
+    if (!AC) throw new Error('Web Audio is not available');
+    state.ctx = new AC();
+    state.master = state.ctx.createGain();
+    state.muteGain = state.ctx.createGain();
+    state.muteGain.gain.value = state.muted ? 0 : 1;
+    state.muteGain.connect(state.master);
+    state.master.connect(state.ctx.destination);
+    return state.ctx;
+  }
+
+  async function unlock() {
+    const c = ctx();
+    if (c.state === 'suspended') {
+      try { await c.resume(); } catch (e) { /* will retry on next gesture */ }
+    }
+    return c.state;
+  }
+
+  function armUnlock() {
+    if (state.pendingGestures) return;
+    state.pendingGestures = true;
+    const once = () => {
+      unlock();
+      remove();
+    };
+    const remove = () => {
+      global.removeEventListener('pointerdown', once);
+      global.removeEventListener('keydown', once);
+      global.removeEventListener('touchstart', once);
+      global.removeEventListener('mousedown', once);
+      global.removeEventListener('gamepadconnected', once);
+    };
+    global.addEventListener('pointerdown', once, { passive: true });
+    global.addEventListener('keydown', once);
+    global.addEventListener('touchstart', once, { passive: true });
+    global.addEventListener('mousedown', once);
+    global.addEventListener('gamepadconnected', once);
+    // Also poll gamepad buttons while the start screen is up
+    let raf;
+    const poll = () => {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (const p of pads) {
+        if (p && p.buttons) {
+          for (const b of p.buttons) {
+            if (b && (b.pressed || b.value > 0.5)) { once(); return; }
+          }
+        }
+      }
+      if (state.ctx && state.ctx.state === 'running') return;
+      raf = global.requestAnimationFrame(poll);
+    };
+    raf = global.requestAnimationFrame(poll);
+  }
+
+  function resolveUrl(base, rel) {
+    if (!rel) return rel;
+    if (/^https?:/i.test(rel) || rel.startsWith('/') || rel.startsWith('.')) {
+      return new URL(rel, global.location ? global.location.href : 'http://local/').href;
+    }
+    const root = base || (global.location ? global.location.href : '');
+    return new URL(rel, root).href;
+  }
+
+  async function fetchBuffer(c, urls, expectedSamples) {
+    let lastErr;
+    for (const url of urls) {
+      if (!url) continue;
+      try {
+        const res = await fetch(url, { cache: 'force-cache' });
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
+        const raw = await res.arrayBuffer();
+        const buf = await new Promise((ok, no) => {
+          const p = c.decodeAudioData(raw.slice(0), ok, no);
+          if (p && typeof p.then === 'function') p.then(ok, no);
+        });
+        return trimToManifest(buf, expectedSamples);
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error('No audio URL could be decoded');
+  }
+
+  // Encoded files were authored at exactly totalSamples. Some browsers leave
+  // a few samples of encoder delay/padding; crop or ignore that so loopEnd
+  // still lands on the musical seam.
+  function trimToManifest(buf, expectedSamples) {
+    const expected = expectedSamples != null ? expectedSamples : (state.manifest && state.manifest.stage1 && state.manifest.stage1.totalSamples) || 0;
+    if (!expected || !buf || !buf.length) return buf;
+    const delta = buf.length - expected;
+    if (delta === 0) return buf;
+    // Small pad at the end only: crop. Small delay at the start (MP3): if the
+    // buffer is longer AND the head looks near-silent, crop the head too.
+    if (delta > 0 && delta < expected * 0.02) {
+      const c = ctx();
+      // Prefer cropping the tail (Vorbis/LAME padding) when the start is already loud.
+      let start = 0;
+      let end = expected;
+      if (delta >= 256) {
+        const peekN = Math.min(256, delta);
+        const ch0 = buf.getChannelData(0);
+        let head = 0, tail = 0;
+        for (let i = 0; i < peekN; i++) {
+          head = Math.max(head, Math.abs(ch0[i]));
+          tail = Math.max(tail, Math.abs(ch0[ch0.length - 1 - i]));
+        }
+        if (head < 0.0008 && tail > head * 4) start = Math.min(delta, 1105);
+        end = start + expected;
+        if (end > buf.length) { start = Math.max(0, buf.length - expected); end = start + expected; }
+      }
+      const out = c.createBuffer(buf.numberOfChannels, expected, buf.sampleRate);
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+        out.getChannelData(ch).set(buf.getChannelData(ch).subarray(start, start + expected));
+      }
+      return out;
+    }
+    return buf;
+  }
+
+  async function load(opts) {
+    if (state.ready) return state;
+    if (state.loading) return state.loading;
+    opts = opts || {};
+    state.loading = (async () => {
+      const c = ctx();
+      armUnlock();
+      const base = opts.base || (global.location ? global.location.href : '');
+      const manUrl = opts.manifest || resolveUrl(base, DEFAULT_MANIFEST);
+      const res = await fetch(manUrl, { cache: 'force-cache' });
+      if (!res.ok) throw new Error('Audio manifest missing: ' + manUrl);
+      const man = await res.json();
+      state.manifest = man;
+      const s1 = man.stage1 || {};
+      state.loopStart = s1.loopStartSec;
+      state.loopEnd = s1.loopEndSec;
+      const psgMeta = s1.psg || {};
+      // Explicit false: the public build has no Konami PSG files. Do not touch the network.
+      const psgOff = psgMeta.available === false;
+      const psgTry = psgOff ? [] : [
+        resolveUrl(manUrl, 'stage1_psg.ogg'),
+        resolveUrl(manUrl, 'stage1_psg.mp3'),
+        psgMeta.ogg && resolveUrl(base, psgMeta.ogg),
+        psgMeta.mp3 && resolveUrl(base, psgMeta.mp3),
+      ];
+      const fmI = s1.fm || {};
+      const fmTry = [
+        resolveUrl(manUrl, 'stage1_fm.ogg'),
+        resolveUrl(manUrl, 'stage1_fm.mp3'),
+        fmI.ogg && resolveUrl(base, fmI.ogg),
+        fmI.mp3 && resolveUrl(base, fmI.mp3),
+      ];
+      const su = s1.suno || {};
+      const sunoTry = [
+        resolveUrl(manUrl, 'stage1_suno.ogg'),
+        resolveUrl(manUrl, 'stage1_suno.mp3'),
+        su.ogg && resolveUrl(base, su.ogg),
+        su.mp3 && resolveUrl(base, su.mp3),
+      ];
+      const [psg, fm, suno] = await Promise.all([
+        psgOff ? Promise.resolve(null) : fetchBuffer(c, psgTry, s1.totalSamples).catch(() => null),
+        fetchBuffer(c, fmTry, fmI.totalSamples || 0).catch((e) => { console.warn('[audio] fm', e); return null; }),
+        fetchBuffer(c, sunoTry, su.totalSamples || 0).catch((e) => { console.warn('[audio] suno', e); return null; }),
+      ]);
+      state.buffers.psg = psg;
+      state.buffers.fm = fm;
+      state.buffers.suno = suno;
+      // Prefer the decoded duration as loopEnd when it matches the manifest
+      // to a couple of milliseconds; otherwise keep the authored points.
+      // Absent PSG leaves the authored points in place (FM shares that loop).
+      if (psg && Math.abs(psg.duration - state.loopEnd) < 0.05) state.loopEnd = psg.duration;
+      state.loops.psg = psg ? { start: state.loopStart, end: state.loopEnd } : null;
+      state.loops.fm = fm ? { start: fmI.loopStartSec != null ? fmI.loopStartSec : state.loopStart, end: Math.min(fmI.loopEndSec != null ? fmI.loopEndSec : state.loopEnd, fm.duration) } : null;
+      state.loops.suno = suno ? { start: su.loopStartSec, end: Math.min(su.loopEndSec, suno.duration) } : null;
+      if (!state.buffers[state.track]) state.track = suno ? 'suno' : (fm ? 'fm' : (psg ? 'psg' : 'suno'));
+      state.ready = true;
+      emit('ready', api);
+      return state;
+    })();
+    try {
+      await state.loading;
+    } catch (e) {
+      state.loading = null;
+      throw e;
+    }
+    return state;
+  }
+
+  function loopOf(track) {
+    return state.loops[track || state.track] || { start: state.loopStart, end: state.loopEnd };
+  }
+
+  function wrapPos(pos, track) {
+    const L = loopOf(track);
+    const a = L.start, b = L.end;
+    const body = b - a;
+    if (body <= 0) return Math.max(0, pos);
+    if (pos < a) return Math.max(0, pos);
+    return a + ((pos - a) % body);
+  }
+
+  function position(at) {
+    if (!state.playing || !state.ctx) return wrapPos(state.startOffset);
+    const now = at != null ? at : state.ctx.currentTime;
+    const elapsed = Math.max(0, now - state.startedAt);
+    return wrapPos(state.startOffset + elapsed);
+  }
+
+  function stopSource(at, fade) {
+    if (!state.source) return;
+    const t = at != null ? at : (state.ctx ? state.ctx.currentTime : 0);
+    try {
+      if (state.gain && fade > 0) {
+        state.gain.gain.cancelScheduledValues(t);
+        state.gain.gain.setValueAtTime(state.gain.gain.value, t);
+        state.gain.gain.linearRampToValueAtTime(0, t + fade);
+        state.source.stop(t + fade + 0.01);
+      } else {
+        state.source.stop(t);
+      }
+    } catch (e) { /* already stopped */ }
+    state.source = null;
+    state.gain = null;
+  }
+
+  function startSource(track, pos, at, fade) {
+    const c = ctx();
+    const buf = state.buffers[track];
+    if (!buf) throw new Error('AudioEngine: track not loaded: ' + track);
+    const t = at != null ? at : c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const L = loopOf(track);
+    src.loopStart = L.start;
+    src.loopEnd = Math.min(L.end, buf.duration);
+    const g = c.createGain();
+    if (fade > 0) {
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(1, t + fade);
+    } else {
+      g.gain.setValueAtTime(1, t);
+    }
+    src.connect(g);
+    g.connect(state.muteGain);
+    const offset = wrapPos(pos, track);
+    src.start(t, offset);
+    state.source = src;
+    state.gain = g;
+    state.startedAt = t;
+    state.startOffset = offset;
+    src.onended = function () {
+      if (state.source === src) state.source = null;
+    };
+  }
+
+  function play(from) {
+    const c = ctx();
+    unlock();
+    const t = c.currentTime;
+    const pos = from != null ? from : 0;
+    stopSource(t, 0);
+    startSource(state.track, pos, t, 0);
+    state.playing = true;
+    return unlock();
+  }
+
+  function stop() {
+    if (!state.ctx) { state.playing = false; return; }
+    const t = state.ctx.currentTime;
+    if (state.playing) state.startOffset = position(t);
+    stopSource(t, 0.02);
+    state.playing = false;
+  }
+
+  function seek(seconds) {
+    const pos = wrapPos(seconds);
+    if (!state.playing) { state.startOffset = pos; return pos; }
+    const t = ctx().currentTime;
+    stopSource(t, XFADE);
+    startSource(state.track, pos, t, XFADE);
+    return pos;
+  }
+
+  function trackLoaded(id) {
+    return !!(state.buffers[id]);
+  }
+
+  function setTrack(mode) {
+    let next = normTrack(mode);
+    // Missing optional track (no local PSG files): stay where we are. Do not throw.
+    if (state.ready && !trackLoaded(next)) return state.track;
+    if (next === state.track) return next;
+    const t = state.ctx ? state.ctx.currentTime : 0;
+    // Switching tracks wraps the elapsed time into the target track's own loop (psg and fm share the same one).
+    const pos = position(t);
+    state.track = next;
+    store(STORAGE_TRACK, next);
+    if (state.playing && state.buffers[next]) {
+      stopSource(t, XFADE);
+      startSource(next, pos, t, XFADE);
+    }
+    emit('track', next);
+    return next;
+  }
+
+  function setMuted(m) {
+    const muted = !!m;
+    state.muted = muted;
+    store(STORAGE_MUTED, muted ? '1' : '0');
+    if (state.muteGain && state.ctx) {
+      const t = state.ctx.currentTime;
+      state.muteGain.gain.cancelScheduledValues(t);
+      state.muteGain.gain.setValueAtTime(state.muteGain.gain.value, t);
+      state.muteGain.gain.linearRampToValueAtTime(muted ? 0 : 1, t + 0.03);
+    }
+    emit('mute', muted);
+    return muted;
+  }
+
+  const api = {
+    load, unlock, play, stop, seek, setTrack, setMuted,
+    toggleMuted() { return setMuted(!state.muted); },
+    toggleTrack() {
+      const avail = TRACKS.filter(trackLoaded);
+      if (!avail.length) return state.track;
+      const i = avail.indexOf(state.track);
+      return setTrack(avail[(i + 1) % avail.length]);
+    },
+    tracks: TRACKS,
+    /** True once that soundtrack decoded. False while loading, or when the optional PSG files are absent. */
+    has(track) { return state.ready && trackLoaded(normTrack(track)); },
+    position,
+    on(kind, fn) { (listeners[kind] || (listeners[kind] = [])).push(fn); return () => {
+      const list = listeners[kind] || [];
+      const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1);
+    }; },
+    get ready() { return state.ready; },
+    get track() { return state.track; },
+    get mode() { return state.track; },
+    get muted() { return state.muted; },
+    get playing() { return state.playing; },
+    get loopStart() { return loopOf().start; },
+    get loopEnd() { return loopOf().end; },
+    get duration() { return loopOf().end; },
+    loopFor: (track) => ({ ...loopOf(track) }),
+    get manifest() { return state.manifest; },
+    // Labels for the bottom bar (Hinotori / KV2 mould).
+    labels: {
+      psg: { id: 'psg', caption: 'ORIGINAL', title: 'Música original do MSX (PSG)', caption_en: 'ORIGINAL', title_en: 'Original MSX music (PSG)' },
+      fm: { id: 'fm', caption: 'REMASTER', title: 'Remaster FM estilo Mega Drive (YM2612)', caption_en: 'REMASTER', title_en: 'Remastered FM music, Mega Drive style (YM2612)' },
+      suno: { id: 'suno', caption: 'REALISTA', title: 'Música realista (versão Suno)', caption_en: 'REALISTIC', title_en: 'Realistic music (Suno version)' },
+      group: 'MÚSICA',
+      group_en: 'MUSIC',
+    },
+  };
+
+  global.AudioEngine = api;
+})(typeof window !== 'undefined' ? window : globalThis);

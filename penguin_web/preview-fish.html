@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<title>Peixe 3D — Turnaround (fish.glb)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dcecf8; font-family: 'Segoe UI', Arial, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  .lbl { position: fixed; font-weight: 800; letter-spacing: 0.06em; color: #23324a; font-size: 15px; text-align: center; pointer-events: none; }
+  #title { position: fixed; top: 10px; left: 0; right: 0; text-align: center; font-weight: 900; color: #1c2a44; font-size: 20px; letter-spacing: 0.06em; }
+  #ref { position: fixed; right: 10px; top: 8px; height: 46px; image-rendering: pixelated; border: 2px solid #23324a; background: #3c2828; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title">PEIXE 3D — TURNAROUND (fish.glb) · fiel ao sprite do MSX</div>
+<img id="ref" src="./assets/ref/msx-fish-sprite.png" alt="" onerror="this.remove()" />
+<div id="labels"></div>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
+
+// Runtime colour variants: swap FishBody / FishFins colours (vertex shading keeps the darker back / lighter belly).
+export const FISH_VARIANTS = {
+  classic: { body: 0xc4d9e4, fins: 0x9fd2e6, label: 'CLÁSSICO (MSX cinza 14)' },
+  red:     { body: 0xe0605a, fins: 0xff9a7a, label: 'VERMELHO (MSX cor 6, gelo)' },
+  gold:    { body: 0xf3c64a, fins: 0xffdf7a, label: 'DOURADO (bônus)' },
+  blue:    { body: 0x5f9fe6, fins: 0x8cc8ff, label: 'AZUL' },
+};
+window.FISH_VARIANTS = FISH_VARIANTS;
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.setScissorTest(true);
+
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x9aa7b8, 1.25));
+const key = new THREE.DirectionalLight(0xfff4e6, 2.2); scene.add(key);
+const rim = new THREE.DirectionalLight(0xcfe6ff, 1.4); scene.add(rim);
+const fillL = new THREE.DirectionalLight(0xffffff, 0.6); fillL.position.set(-4, 1, 2); scene.add(fillL);
+
+const cam = new THREE.PerspectiveCamera(24, 1, 0.1, 50);
+const top = [
+  { a: Math.PI / 2, label: 'PERFIL' },
+  { a: Math.PI / 4, label: '3/4 FRENTE' },
+  { a: 0, label: 'FRENTE' },
+  { a: Math.PI * 0.78, label: '3/4 TRASEIRA' },
+];
+const bottom = ['classic', 'red', 'gold', 'blue'];
+
+new GLTFLoader().load('./assets/models/fish.glb', (gltf) => {
+  const base = gltf.scene;
+  const info = [];
+  base.traverse((o) => { if (o.name) info.push(o.name + (o.isMesh ? ' [mesh]' : '')); });
+  const mats = new Set();
+  base.traverse((o) => { if (o.isMesh) [].concat(o.material).forEach((m) => mats.add(m.name)); });
+  window.__nodes = info;
+  window.__materials = [...mats];
+
+  const make = (variant, leap) => {
+    const f = base.clone(true);
+    f.traverse((o) => {
+      if (!o.isMesh) return;
+      o.material = [].concat(o.material).map((m) => {
+        const c = m.clone();
+        if (m.name === 'FishBody') c.color.setHex(FISH_VARIANTS[variant].body);
+        if (m.name === 'FishFins') c.color.setHex(FISH_VARIANTS[variant].fins);
+        return c;
+      });
+      if (o.material.length === 1) o.material = o.material[0];
+    });
+    if (leap) {
+      f.getObjectByName('BodyPivot').rotation.x = -0.35;
+      f.getObjectByName('TailPivot').rotation.y = 0.45;
+      f.getObjectByName('Fin_L_Pivot').rotation.y = 0.6;
+      f.getObjectByName('Fin_R_Pivot').rotation.y = -0.6;
+    }
+    f.visible = false;
+    scene.add(f);
+    return f;
+  };
+  const topFish = make('classic', false);
+  const variants = bottom.map((v, i) => make(v, i > 0));
+
+  const labels = document.getElementById('labels');
+  const lbls = [...top.map((t) => t.label), ...bottom.map((v, i) => FISH_VARIANTS[v].label + (i > 0 ? ' · SALTO' : ''))].map((t) => {
+    const d = document.createElement('div'); d.className = 'lbl'; d.textContent = t; labels.appendChild(d); return d;
+  });
+
+  function view(x, y, w, h, fish, a, d, ty, clear) {
+    renderer.setViewport(x, y, w, h); renderer.setScissor(x, y, w, h);
+    renderer.setClearColor(clear, 1); renderer.clear();
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+    cam.position.set(Math.sin(a) * d, 0.35, Math.cos(a) * d);
+    cam.lookAt(0, ty, -0.05);
+    key.position.set(Math.sin(a + 0.6) * 4, 4, Math.cos(a + 0.6) * 4);
+    rim.position.set(-Math.sin(a + 0.9) * 3.5, 2.5, -Math.cos(a + 0.9) * 3.5);
+    fish.visible = true; renderer.render(scene, cam); fish.visible = false;
+  }
+  function render() {
+    const W = window.innerWidth, H = window.innerHeight;
+    renderer.setSize(W, H, false);
+    const hTop = Math.round(H * 0.6), hBot = H - hTop, vw = W / 4;
+    top.forEach((t, i) => {
+      view(i * vw, hBot, vw, hTop, topFish, t.a, 4.3, 0.0, i % 2 ? 0xd4e7f6 : 0xdcedf9);
+      Object.assign(lbls[i].style, { left: i * vw + 'px', width: vw + 'px', top: (hTop - 30) + 'px' });
+    });
+    bottom.forEach((v, i) => {
+      view(i * vw, 0, vw, hBot, variants[i], Math.PI / 3, 3.6, 0.02, i % 2 ? 0xc9def0 : 0xd1e4f3);
+      Object.assign(lbls[4 + i].style, { left: i * vw + 'px', width: vw + 'px', top: (H - 26) + 'px' });
+    });
+  }
+  render();
+  window.addEventListener('resize', render);
+  window.__ready = true;
+}, undefined, (e) => { console.error(e); });
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# Penguin Adventure 3D — always revalidate code/data so a new deploy is never mixed with stale cached modules
+# (ES module imports such as ./config.js are otherwise served from the browser heuristic cache).
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html?|js|mjs|json|css|ogg|mp3|wav|bin)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/html "access plus 0 seconds"
+  ExpiresByType application/javascript "access plus 0 seconds"
+  ExpiresByType text/javascript "access plus 0 seconds"
+  ExpiresByType application/json "access plus 0 seconds"
+</IfModule>

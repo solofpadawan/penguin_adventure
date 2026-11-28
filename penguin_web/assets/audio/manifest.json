@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "sampleRate": 44100,
+  "frameRate": 60,
+  "samplesPerFrame": 735,
+  "stage1": {
+    "title": "Forest",
+    "introFrames": 1344,
+    "loopFrames": 2974,
+    "totalFrames": 4318,
+    "totalSamples": 3173730,
+    "loopStartSec": 22.4,
+    "loopEndSec": 71.96666666666667,
+    "durationSec": 71.96666666666667,
+    "tempoBpm": 128.57142857142858,
+    "psg": {
+      "available": false,
+      "ogg": "assets/audio/stage1_psg.ogg",
+      "mp3": "assets/audio/stage1_psg.mp3",
+      "note": "Original Konami PSG track. Not in the public repo. Drop stage1_psg.ogg and/or stage1_psg.mp3 (and optionally stage1_psg_regs.bin) into this folder locally, then set available to true on that machine only. Leave available false in git so the public build never requests the files."
+    },
+    "regs": "assets/audio/stage1_psg_regs.bin",
+    "channels": {
+      "A": "lead",
+      "B": "bass",
+      "C": "harmony + noise percussion"
+    },
+    "extraction": {
+      "machine": "openMSX 20, C-BIOS_MSX1_JP (NTSC)",
+      "rom": "Penguin Adventure - Yumetairiku Adventure - Konami (1986) [RC-743]",
+      "method": "per-frame AY-3-8910 register snapshot during Stage 1 gameplay (s1_mode4 -> mode 5), SFX suppressed",
+      "captureStartFrame": 411,
+      "loopJumpFrames": [
+        1755,
+        4729
+      ],
+      "loopPointer": "chA sequence 9D9A -> 9D2F"
+    },
+    "suno": {
+      "ogg": "assets/audio/stage1_suno.ogg",
+      "mp3": "assets/audio/stage1_suno.mp3",
+      "source": "Saulo's realistic Stage 1 version made in Suno (incoming/stage1_suno.mp3, 79.44 s) \u2014 trimmed at the loop end with a 120 ms equal-power crossfade baked in",
+      "totalSamples": 2897579,
+      "loopStartSec": 24.857006802721088,
+      "loopEndSec": 65.70473922902494,
+      "loopLenSec": 40.84773242630386,
+      "loopBeats": 88,
+      "tempoBpm": 129.2,
+      "default": true
+    },
+    "fm": {
+      "ogg": "assets/audio/stage1_fm.ogg",
+      "mp3": "assets/audio/stage1_fm.mp3",
+      "source": "Mega Drive FM remaster: YM2612 (Nuked-OPN2) + SN76489, built from the in-game Forest note data (see work/audio/ym2612/); synth lead (alg 5) on FM1/2/6; loop = in-game loop, rendered as the steady-state pass so the jump is continuous",
+      "totalSamples": 3173730,
+      "loopStartSec": 22.4,
+      "loopEndSec": 71.96666666666667,
+      "introFrames": 1344,
+      "loopFrames": 2974,
+      "tempoBpm": 128.57142857142858,
+      "lufs": -14.4,
+      "voices": {
+        "FM1": "synth lead (alg 5, detuned carriers)",
+        "FM2": "echo (same synth, dotted 8th, R)",
+        "FM3": "slap bass",
+        "FM4": "channel-C glide line (glass)",
+        "FM5": "snare/tom body",
+        "FM6": "detuned lead double (same synth, +7 cents, L)",
+        "PSG": "noise hi-hat + snare"
+      }
+    }
+  }
+}
