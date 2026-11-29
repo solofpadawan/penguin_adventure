@@ -14,6 +14,7 @@
  * the keyboard presses, through Input.set (OR-ed with the real keyboard).
  *   D-pad (digital, 8 directions)  Arrow keys   steer (←/→) and accelerate / brake (↑/↓)
  *   A      Space        jump / confirm / restart (same as the keyboard)
+ *   B      KeyM         gun (only shown once the shop gun is owned, ROM E162)
  *   music  -            opens the bottom bar as a panel: MÚSICA ORIGINAL / REMASTER / REALISTA, SOM, TELA CHEIA
  *   fs     -            fullscreen (only if the browser has the API)
  *
@@ -26,7 +27,7 @@ export function installTouchControls(input) {
   const Q = new URLSearchParams(location.search), force = Q.get('touch');
   if (force === '0') return { shown: () => false };
   const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
-  let root = null, hintEl = null, shown = false, owned = new Map(), rotateTimer = 0, rotatePort = false, hintHooked = false;
+  let root = null, hintEl = null, shown = false, gunOn = false, owned = new Map(), rotateTimer = 0, rotatePort = false, hintHooked = false;
   const EL = {}, R = {}, HOLD = 100, pend = new Map(), pressT = new Map();
   const css = `
   #tc{position:fixed;left:0;top:0;right:0;bottom:0;z-index:6;pointer-events:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -61,7 +62,7 @@ export function installTouchControls(input) {
     '<path class="cross" d="M40 6 h20 a6 6 0 0 1 6 6 v22 h22 a6 6 0 0 1 6 6 v20 a6 6 0 0 1 -6 6 h-22 v22 a6 6 0 0 1 -6 6 h-20 a6 6 0 0 1 -6 -6 v-22 h-22 a6 6 0 0 1 -6 -6 v-20 a6 6 0 0 1 6 -6 h22 v-22 a6 6 0 0 1 6 -6 z"/>' +
     '<path class="arrow" id="tc-up" d="M50 10 L61 24 H39 Z"/><path class="arrow" id="tc-down" d="M50 90 L61 76 H39 Z"/>' +
     '<path class="arrow" id="tc-left" d="M10 50 L24 39 V61 Z"/><path class="arrow" id="tc-right" d="M90 50 L76 39 V61 Z"/>';
-  const KEYS = { 'tc-a': 'Space' };
+  const KEYS = { 'tc-a': 'Space', 'tc-b': 'KeyM' };
   const ACT = new Set(['tc-opt', 'tc-fs']);
   const SMALL = ['tc-opt', 'tc-fs'];
   const started = () => !!(window.__started || (window.PA_LOADER && window.PA_LOADER.started));
@@ -74,6 +75,8 @@ export function installTouchControls(input) {
     const mk = (id, html, cls) => { const d = document.createElement('div'); d.className = cls || 'c'; d.id = id; d.innerHTML = html; root.appendChild(d); EL[id] = d; return d; };
     mk('tc-dpad', svg(DIGITAL_SVG));
     mk('tc-a', svg(RING + '<text class="lbl" x="50" y="52">A</text>'));
+    mk('tc-b', svg(RING + '<path d="M28 44 h36 v-6 h8 v14 h-18 l-4 16 h-12 l3 -16 h-13 z" fill="#ff6a6a" stroke="#dfe9ff" stroke-width="2"/><text class="lbl" x="72" y="74" style="font-size:20px">B</text>'));
+    EL['tc-b'].style.display = 'none';
     mk('tc-opt', svg(RING + '<path class="ic" d="M42 66 V34 L66 28 V60" style="stroke-width:6"/><circle cx="36" cy="67" r="7" fill="#dfe9ff"/><circle cx="60" cy="61" r="7" fill="#dfe9ff"/>'));
     if (document.fullscreenEnabled || document.webkitFullscreenEnabled)
       mk('tc-fs', svg(RING + '<path class="ic" d="M30 42 V30 H42 M58 30 H70 V42 M70 58 V70 H58 M42 70 H30 V58" style="stroke-width:7"/>'));
@@ -81,6 +84,7 @@ export function installTouchControls(input) {
     hintEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="14" rx="1.5"/><path d="M16 20h2a2 2 0 0 0 2-2v-7"/><path d="M20 9l2 2-2 2"/></svg><span></span>';
     root.appendChild(hintEl);
     EL['tc-a'].title = 'Pular';
+    EL['tc-b'].title = 'Atirar';
     if (EL['tc-opt']) EL['tc-opt'].title = 'Música / som / tela cheia';
     if (EL['tc-fs']) EL['tc-fs'].title = 'Tela cheia';
     root.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -171,6 +175,7 @@ export function installTouchControls(input) {
     const small = Math.max(32, Math.min(44, Math.min(vw, vh) * 0.095));
     const land = vw > vh * 1.02;
     for (const id in R) delete R[id];
+    if (EL['tc-b'] && !gunOn) EL['tc-b'].style.display = 'none';
     const en = !/^pt/i.test(navigator.language || 'pt-BR');
     if (hintEl) hintEl.querySelector('span').textContent = en
       ? 'Rotate your device to landscape'
@@ -186,6 +191,7 @@ export function installTouchControls(input) {
       cxL = m + D / 2;
       place('tc-dpad', cxL, cyP, D);
       place('tc-a', vw - m - A / 2, vh - m - A / 2, A);
+      if (gunOn) place('tc-b', vw - m - A * 1.55, vh - m - A * 1.25, A * 0.78);
       const top = m + small / 2 + 2 + safeT;
       const ids = SMALL.filter((id) => EL[id]);
       const lw = ids.length * small + (ids.length - 1) * 6;
@@ -204,6 +210,7 @@ export function installTouchControls(input) {
       const cy = body + D / 2;
       place('tc-dpad', m + D / 2 + 4, Math.min(cy, vh - m - D / 2), D);
       place('tc-a', vw - m - A / 2 - 4, Math.min(cy + A * 0.08, vh - m - A / 2), A);
+      if (gunOn) place('tc-b', vw - m - A * 1.6, Math.min(cy - A * 0.55, vh - m - A * 1.4), A * 0.74);
       if (hintEl) hintEl.style.top = (vBottom - 10) + 'px';
     }
     window.PENGUIN_TOUCH = { on: true, land, rects: { ...R }, vw, vh };
@@ -309,6 +316,13 @@ export function installTouchControls(input) {
   } else addEventListener('touchstart', () => { if (!shown) setShown(true); }, { passive: true, capture: true, once: false });
   if (force !== '1' && !coarse) addEventListener('keydown', (e) => { if (e.isTrusted && shown) setShown(false); });
 
-  window.PENGUIN_TOUCH_API = { show: () => setShown(true), hide: () => setShown(false), layout, shown: () => shown };
+  function setGun(on) {
+    on = !!on;
+    if (on === gunOn) return;
+    gunOn = on;
+    if (!on && EL['tc-b']) { releaseKey('tc-b'); EL['tc-b'].style.display = 'none'; }
+    layout();
+  }
+  window.PENGUIN_TOUCH_API = { show: () => setShown(true), hide: () => setShown(false), layout, shown: () => shown, setGun };
   return window.PENGUIN_TOUCH_API;
 }

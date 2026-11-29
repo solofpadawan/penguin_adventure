@@ -467,3 +467,216 @@ html.penguintouch-port #stage-tag { font-size: 9px; top: 48px; }
     padding-top: max(64px, 8vh);
   }
 }
+
+/* ------------------------------------------------------------------ barter shop (ROM rooms 3 / 4) */
+#shop-fade {
+  position: absolute;
+  inset: 0;
+  background: #020814;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+#shop-ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  text-shadow: none;
+}
+#shop-ui.hidden,
+#shop-balloon.hidden,
+#hud-items.hidden {
+  display: none;
+}
+#shop-title {
+  position: absolute;
+  top: calc(62px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.22em;
+  color: #e9f8ff;
+  text-shadow: 2px 2px 0 #072433;
+}
+#shop-balloon {
+  position: absolute;
+  max-width: min(400px, 46vw);
+  padding: 12px 16px;
+  background: #ffffff;
+  color: #0b1830;
+  border: 3px solid #0b1830;
+  border-radius: 16px;
+  box-shadow: 0 0 0 3px #ffffff, 0 8px 24px rgba(0, 10, 30, 0.45);
+  font-weight: 700;
+  font-size: 19px;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  transform: translate(0, -50%);
+  min-height: 2.6em;
+  min-width: 12ch;
+}
+#shop-balloon::before {
+  content: "";
+  position: absolute;
+  left: -22px;
+  top: 50%;
+  border: 12px solid transparent;
+  border-right: 18px solid #0b1830;
+  transform: translateY(-50%);
+}
+#shop-balloon::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  border: 9px solid transparent;
+  border-right: 14px solid #ffffff;
+  transform: translateY(-50%);
+}
+#shop-balloon.narrow {
+  max-width: 92vw;
+  width: max-content;
+  transform: translate(-50%, 0);
+  font-size: 15px;
+  padding: 8px 12px;
+}
+#shop-balloon.narrow::before,
+#shop-balloon.narrow::after {
+  left: 50%;
+  top: auto;
+  bottom: -26px;
+  transform: translateX(-50%);
+  border: 12px solid transparent;
+  border-top: 16px solid #0b1830;
+}
+#shop-balloon.narrow::after {
+  bottom: -19px;
+  border: 9px solid transparent;
+  border-top: 12px solid #ffffff;
+}
+#shop-ui.grim #shop-balloon {
+  border-color: #5a1050;
+  color: #4a0a40;
+}
+#shop-caption {
+  position: absolute;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  min-width: min(520px, 92vw);
+  max-width: 92vw;
+  padding: 8px 16px 10px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 6px;
+  background: rgba(6, 18, 40, 0.72);
+  text-align: center;
+  font-weight: 700;
+  text-shadow: 2px 2px 0 #072433;
+}
+#shop-name {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  color: #fff6c2;
+}
+#shop-name .price {
+  margin-left: 10px;
+  color: #ffffff;
+}
+#shop-desc {
+  margin-top: 2px;
+  font-size: 14px;
+  color: #bfe8ff;
+}
+#shop-desc.bad {
+  color: #ff7a7a;
+}
+#shop-help {
+  margin-top: 4px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: #7fe7ff;
+  opacity: 0.9;
+}
+html.penguintouch #shop-help {
+  display: none;
+}
+html.penguintouch-port #shop-title {
+  top: 44px;
+  font-size: 13px;
+}
+html.penguintouch-port #shop-caption {
+  bottom: 6px;
+  padding: 4px 10px 6px;
+  min-width: 0;
+  width: 94vw;
+}
+html.penguintouch-port #shop-name {
+  font-size: 14px;
+}
+html.penguintouch-port #shop-desc {
+  font-size: 11px;
+}
+
+/* owned items row (3D snapshots of the same models) */
+#hud-items {
+  position: absolute;
+  top: calc(60px + env(safe-area-inset-top, 0px));
+  right: 14px;
+  display: flex;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 6px;
+  background: rgba(6, 18, 40, 0.55);
+}
+#hud-items .it {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+#hud-items .it img {
+  width: 44px;
+  height: 44px;
+  image-rendering: auto;
+}
+#hud-items .it kbd {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  font: 700 9px/1 "Courier New", monospace;
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: #0b1830;
+  color: #fff;
+  border: 1px solid #7fe7ff;
+}
+#hud-items .it-bell.ring img {
+  animation: bellring 0.32s ease-in-out 3;
+}
+@keyframes bellring {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-18deg); }
+  75% { transform: rotate(18deg); }
+}
+html.penguintouch-port #hud-items {
+  top: 40px;
+  right: 6px;
+  padding: 2px 4px;
+}
+html.penguintouch-port #hud-items .it,
+html.penguintouch-port #hud-items .it img {
+  width: 30px;
+  height: 30px;
+}
+html.penguintouch #hud-items .it kbd {
+  display: none;
+}
+
+/* inside the grotto the road toasts and the stage tag would cover the balloon / shop title */
+body.in-shop #toast, body.in-shop #stage-tag { display: none !important; }
+
+/* the portrait "rotate" hint would cover the shop caption */
+body.in-shop #tc-rotate { display: none !important; }

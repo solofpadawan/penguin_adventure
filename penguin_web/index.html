@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="build" content="20261128-c0f34fb0" />
+    <meta name="build" content="20261129-b6f4a3d8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
     <title>Penguin Adventure 3D — Fase 1: Trilha da Floresta</title>
     <link rel="canonical" href="https://fliperama3d.com.br/penguin_web/" />
@@ -23,7 +23,7 @@
     <meta name="twitter:title" content="Penguin Adventure 3D (MSX 1986) - Remake 3D" />
     <meta name="twitter:description" content="Corra pela Trilha da Floresta com o Penta no remake 3D fiel do clássico da Konami para MSX, jogável direto no navegador." />
     <meta name="twitter:image" content="https://fliperama3d.com.br/penguin_web/img/thumb.png?v=20261128" />
-    <link rel="stylesheet" href="./css/style.css?v=20261128-c0f34fb0" />
+    <link rel="stylesheet" href="./css/style.css?v=20261129-b6f4a3d8" />
   </head>
   <body>
     <div id="game">
@@ -40,14 +40,25 @@
             <span class="value small" id="hud-kmh">36 km/h</span>
           </div>
         </div>
+        <div id="hud-items" class="hidden" aria-label="itens"></div>
         <div id="stage-tag">FASE 1 · TRILHA DA FLORESTA</div>
+        <div id="shop-ui" class="hidden">
+          <div id="shop-title"></div>
+          <div id="shop-balloon" class="hidden"><span id="shop-text"></span></div>
+          <div id="shop-caption">
+            <div id="shop-name"></div>
+            <div id="shop-desc"></div>
+            <div id="shop-help"></div>
+          </div>
+        </div>
         <div id="toast"></div>
         <div id="hint">
           <span><kbd>←</kbd> <kbd>→</kbd> direcionar</span>
           <span><kbd>↑</kbd> <kbd>↓</kbd> acelerar / frear</span>
-          <span><kbd>Espaço</kbd> pular · <kbd>R</kbd> reiniciar</span>
+          <span><kbd>Espaço</kbd> pular · <kbd>M</kbd> atirar · <kbd>R</kbd> reiniciar</span>
         </div>
       </div>
+      <div id="shop-fade"></div>
       <div id="overlay" class="hidden">
         <div class="panel">
           <h2 id="overlay-title">FASE CONCLUÍDA!</h2>
@@ -80,45 +91,50 @@
     <script type="importmap">
       {
         "imports": {
-          "three": "./vendor/three.module.js?v=20261128-c0f34fb0",
-          "./js/AudioBar.js": "./js/AudioBar.js?v=20261128-c0f34fb0",
-          "./js/AudioEngine.js": "./js/AudioEngine.js?v=20261128-c0f34fb0",
-          "./js/Cinematic.js": "./js/Cinematic.js?v=20261128-c0f34fb0",
-          "./js/Clouds.js": "./js/Clouds.js?v=20261128-c0f34fb0",
-          "./js/FlightCloud.js": "./js/FlightCloud.js?v=20261128-c0f34fb0",
-          "./js/Forest.js": "./js/Forest.js?v=20261128-c0f34fb0",
-          "./js/GoalPlatform.js": "./js/GoalPlatform.js?v=20261128-c0f34fb0",
-          "./js/Input.js": "./js/Input.js?v=20261128-c0f34fb0",
-          "./js/Loader.js": "./js/Loader.js?v=20261128-c0f34fb0",
-          "./js/Penguin.js": "./js/Penguin.js?v=20261128-c0f34fb0",
-          "./js/Road.js": "./js/Road.js?v=20261128-c0f34fb0",
-          "./js/SfxEngine.js": "./js/SfxEngine.js?v=20261128-c0f34fb0",
-          "./js/StageObjects.js": "./js/StageObjects.js?v=20261128-c0f34fb0",
-          "./js/TouchControls.js": "./js/TouchControls.js?v=20261128-c0f34fb0",
-          "./js/Track.js": "./js/Track.js?v=20261128-c0f34fb0",
-          "./js/boot.js": "./js/boot.js?v=20261128-c0f34fb0",
-          "./js/config.js": "./js/config.js?v=20261128-c0f34fb0",
-          "./js/main.js": "./js/main.js?v=20261128-c0f34fb0",
-          "./js/stage1Data.js": "./js/stage1Data.js?v=20261128-c0f34fb0",
-          "./js/utils.js": "./js/utils.js?v=20261128-c0f34fb0",
-          "./vendor/BufferGeometryUtils.js": "./vendor/BufferGeometryUtils.js?v=20261128-c0f34fb0",
-          "./vendor/GLTFLoader.js": "./vendor/GLTFLoader.js?v=20261128-c0f34fb0",
-          "./vendor/meshopt_decoder.module.js": "./vendor/meshopt_decoder.module.js?v=20261128-c0f34fb0",
-          "./vendor/postprocessing/EffectComposer.js": "./vendor/postprocessing/EffectComposer.js?v=20261128-c0f34fb0",
-          "./vendor/postprocessing/MaskPass.js": "./vendor/postprocessing/MaskPass.js?v=20261128-c0f34fb0",
-          "./vendor/postprocessing/OutputPass.js": "./vendor/postprocessing/OutputPass.js?v=20261128-c0f34fb0",
-          "./vendor/postprocessing/Pass.js": "./vendor/postprocessing/Pass.js?v=20261128-c0f34fb0",
-          "./vendor/postprocessing/RenderPass.js": "./vendor/postprocessing/RenderPass.js?v=20261128-c0f34fb0",
-          "./vendor/postprocessing/ShaderPass.js": "./vendor/postprocessing/ShaderPass.js?v=20261128-c0f34fb0",
-          "./vendor/postprocessing/UnrealBloomPass.js": "./vendor/postprocessing/UnrealBloomPass.js?v=20261128-c0f34fb0",
-          "./vendor/shaders/CopyShader.js": "./vendor/shaders/CopyShader.js?v=20261128-c0f34fb0",
-          "./vendor/shaders/LuminosityHighPassShader.js": "./vendor/shaders/LuminosityHighPassShader.js?v=20261128-c0f34fb0",
-          "./vendor/shaders/OutputShader.js": "./vendor/shaders/OutputShader.js?v=20261128-c0f34fb0",
-          "./vendor/three.module.js": "./vendor/three.module.js?v=20261128-c0f34fb0"
+          "three": "./vendor/three.module.js?v=20261129-b6f4a3d8",
+          "./js/AudioBar.js": "./js/AudioBar.js?v=20261129-b6f4a3d8",
+          "./js/AudioEngine.js": "./js/AudioEngine.js?v=20261129-b6f4a3d8",
+          "./js/Cinematic.js": "./js/Cinematic.js?v=20261129-b6f4a3d8",
+          "./js/Clouds.js": "./js/Clouds.js?v=20261129-b6f4a3d8",
+          "./js/FlightCloud.js": "./js/FlightCloud.js?v=20261129-b6f4a3d8",
+          "./js/Forest.js": "./js/Forest.js?v=20261129-b6f4a3d8",
+          "./js/GoalPlatform.js": "./js/GoalPlatform.js?v=20261129-b6f4a3d8",
+          "./js/Input.js": "./js/Input.js?v=20261129-b6f4a3d8",
+          "./js/Loader.js": "./js/Loader.js?v=20261129-b6f4a3d8",
+          "./js/Penguin.js": "./js/Penguin.js?v=20261129-b6f4a3d8",
+          "./js/Road.js": "./js/Road.js?v=20261129-b6f4a3d8",
+          "./js/SfxEngine.js": "./js/SfxEngine.js?v=20261129-b6f4a3d8",
+          "./js/ShopGrotto.js": "./js/ShopGrotto.js?v=20261129-b6f4a3d8",
+          "./js/ShopItems.js": "./js/ShopItems.js?v=20261129-b6f4a3d8",
+          "./js/ShopKeeper.js": "./js/ShopKeeper.js?v=20261129-b6f4a3d8",
+          "./js/StageObjects.js": "./js/StageObjects.js?v=20261129-b6f4a3d8",
+          "./js/TouchControls.js": "./js/TouchControls.js?v=20261129-b6f4a3d8",
+          "./js/Track.js": "./js/Track.js?v=20261129-b6f4a3d8",
+          "./js/boot.js": "./js/boot.js?v=20261129-b6f4a3d8",
+          "./js/config.js": "./js/config.js?v=20261129-b6f4a3d8",
+          "./js/i18n.js": "./js/i18n.js?v=20261129-b6f4a3d8",
+          "./js/main.js": "./js/main.js?v=20261129-b6f4a3d8",
+          "./js/stage1Data.js": "./js/stage1Data.js?v=20261129-b6f4a3d8",
+          "./js/utils.js": "./js/utils.js?v=20261129-b6f4a3d8",
+          "./vendor/BufferGeometryUtils.js": "./vendor/BufferGeometryUtils.js?v=20261129-b6f4a3d8",
+          "./vendor/GLTFLoader.js": "./vendor/GLTFLoader.js?v=20261129-b6f4a3d8",
+          "./vendor/i18next.js": "./vendor/i18next.js?v=20261129-b6f4a3d8",
+          "./vendor/meshopt_decoder.module.js": "./vendor/meshopt_decoder.module.js?v=20261129-b6f4a3d8",
+          "./vendor/postprocessing/EffectComposer.js": "./vendor/postprocessing/EffectComposer.js?v=20261129-b6f4a3d8",
+          "./vendor/postprocessing/MaskPass.js": "./vendor/postprocessing/MaskPass.js?v=20261129-b6f4a3d8",
+          "./vendor/postprocessing/OutputPass.js": "./vendor/postprocessing/OutputPass.js?v=20261129-b6f4a3d8",
+          "./vendor/postprocessing/Pass.js": "./vendor/postprocessing/Pass.js?v=20261129-b6f4a3d8",
+          "./vendor/postprocessing/RenderPass.js": "./vendor/postprocessing/RenderPass.js?v=20261129-b6f4a3d8",
+          "./vendor/postprocessing/ShaderPass.js": "./vendor/postprocessing/ShaderPass.js?v=20261129-b6f4a3d8",
+          "./vendor/postprocessing/UnrealBloomPass.js": "./vendor/postprocessing/UnrealBloomPass.js?v=20261129-b6f4a3d8",
+          "./vendor/shaders/CopyShader.js": "./vendor/shaders/CopyShader.js?v=20261129-b6f4a3d8",
+          "./vendor/shaders/LuminosityHighPassShader.js": "./vendor/shaders/LuminosityHighPassShader.js?v=20261129-b6f4a3d8",
+          "./vendor/shaders/OutputShader.js": "./vendor/shaders/OutputShader.js?v=20261129-b6f4a3d8",
+          "./vendor/three.module.js": "./vendor/three.module.js?v=20261129-b6f4a3d8"
         }
       }
     </script>
-    <script src="./js/AudioEngine.js?v=20261128-c0f34fb0"></script>
-    <script type="module" src="./js/boot.js?v=20261128-c0f34fb0"></script>
+    <script src="./js/AudioEngine.js?v=20261129-b6f4a3d8"></script>
+    <script type="module" src="./js/boot.js?v=20261129-b6f4a3d8"></script>
   </body>
 </html>

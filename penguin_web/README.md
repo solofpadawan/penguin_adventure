@@ -15,6 +15,8 @@ Não há etapa de build. Todos os caminhos são relativos (`./...`), então a pa
 - `←` `→` ou `A` `D` — direcionar o Penta na estrada
 - `↑` `↓` ou `W` `S` — acelerar / desacelerar
 - `Espaço` — pular (só num novo toque, como no MSX)
+- `M` — atirar (só com a pistola da loja; gamepad `B`/`X`, botão `B` no toque). **`M` não liga/desliga mais o som** — o mudo fica só no botão SOM da barra de áudio
+- Gamepad padrão: direcional / analógico, `A` pula, `B`/`X` atira, `Start` = Enter
 - `R` — reiniciar a qualquer momento · `Enter` — jogar de novo após GOAL / TIME OVER
 
 O pinguim fica no mesmo Z da tela. Quem avança é o cenário (estrada, árvores e nuvens), com curvas e aclives / declives.
@@ -115,7 +117,7 @@ música), e as vinhetas (`clear`, `time_over`, `warp`, `shop`) dos três canais.
 | warp / shop | 0xC5 / 0x92 | entrar no warp / numa loja |
 
 `js/SfxEngine.js`: pré-carrega na tela de loading (linha "Áudio (Trilhas PSG / Suno + Efeitos MSX)"), destrava no gesto de
-início, segue o mudo do botão SOM / tecla M, e nunca toca durante o pré-aquecimento. Teste: `__game.sfx.log`.
+início, segue o mudo do botão SOM, e nunca toca durante o pré-aquecimento. Teste: `__game.sfx.log`.
 
 ## Estrada larga + leito côncavo + pulo sem controle no ar (27/11/2026)
 - `TRACK_CFG.roadHalf` 7.6 → 12.0 m: como no MSX, as bordas da estrada saem pelas laterais da tela (~70–75% da altura em
@@ -142,7 +144,7 @@ início, segue o mudo do botão SOM / tecla M, e nunca toca durante o pré-aquec
 ## PAM-28 — coração 3D no lugar da cápsula (28/11/2026)
 - O power-up de DIST 510 e 300 é um **coração-balão 3D** (forma inflada, sem faces planas, material brilhante com clearcoat e ponta lisa, sem nozinho), no tamanho do sprite MSX (`HEART_SCALE`, cerca de metade da largura do Penta). Gira devagar no eixo vertical (uma volta a cada 2,5 s).
 - Movimento fiel ao ROM `03:BB2B`: nasce na borda oposta à do Penta (X=0xE8 se ele está à esquerda do centro, senão X=0x08), atravessa a 1 px a cada 2 ticks, com o bob `03:B5C1`. Permanece na mesma linha de profundidade do Penta, um pouco à frente (`HEART_DEPTH` ≈ 0,7 m), como o sprite na linha fixa da tela no MSX. Só sai quando termina de cruzar (X<0x08 ou X≥0xE9).
-- Coleta só com sobreposição 3D real (x, y e z) entre o corpo do Penta e o mesh, com folga pequena, ao pular alinhado. Cores MSX na ordem `03:BBD2`, só trocam ao aterrissar (`03:BBD6`): magenta 0D → verde 03 → ciano 07 → amarelo 0A. Turbo e sons iguais (`0x26`).
+- Coleta só com sobreposição 3D real (x, y e z) entre o corpo do Penta e o mesh, com folga pequena, ao pular alinhado. Cores MSX na ordem `03:BBD2`, só trocam ao aterrissar (`03:BBD6`): magenta 0D → verde 03 → ciano 07 → amarelo 0A. Efeitos de cada cor: ver PAM-37 (o turbo não vem do coração).
 
 ## PAM-27b — lead do REMASTER trocado para synth do Mega Drive (28/11/2026)
 - O lead do REMASTER (FM1) e o eco/dobra (FM2 / FM6) passaram do timbre de metals (brass) para um **synth lead clássico de Mega Drive**
@@ -280,12 +282,8 @@ permanece exatamente no centro, e a câmera de fim de fase não muda.
   `work/incoming/stage1_music_saulo.mp3` (Suno, "Run With Me", https://suno.com/song/5b9404c4-776b-4cc0-ac93-196685336644).
   Os ficheiros do jogo continuam `assets/audio/stage1_suno.ogg` (Vorbis q6) / `.mp3` (LAME V2), então o carregamento, a
   preferência `penguin-audio-track-v2` e a troca de faixa não mudam. ORIGINAL (PSG) e REMASTER (FM) ficam iguais.
-- Análise: o áudio está a **129,2 bpm** (o metadado do Suno diz 140, mas o pulso é o mesmo da faixa anterior). Intro
-  mais quieta nos primeiros ~4 s, depois um corpo que se repete a cada **80 batidas (20 compassos, 36,933 s)**; a
-  similaridade de croma no ponto de emenda é 0,97. Loop **8,022 s → 44,955 s** (alinhado pelo envelope de ataques,
-  +13,1 ms), com crossfade equal-power de 120 ms embutido no fim, +256 amostras de folga para o Web Audio. O fade final
-  da faixa original (~107–114 s) foi cortado. 1.982.784 amostras @ 44,1 kHz, **−14,0 LUFS**, true peak **−1,5 dBTP**.
-  Pontos em `manifest.json` → `stage1.suno`.
+- Análise original (corte com loop 8,022–44,955 s, 45 s) foi substituída em PAM-37: a faixa toca **uma vez inteira**,
+  sem loop e sem crossfade, a partir da fonte de 114,23 s. Detalhes em `manifest.json` → `stage1.suno`.
 - Os binários `stage1_suno.{ogg,mp3}` (como os do coração amarelo) estão no `.gitignore` e **não** vão no espelho
   público (`gh_export`) até o Saulo autorizar; no checkout público a opção REALISTA cai no ORIGINAL. O zip de deploy
   do Saulo-PC inclui as faixas. O mp3 original fica só em `work/incoming/`.
@@ -319,3 +317,30 @@ permanece exatamente no centro, e a câmera de fim de fase não muda.
   altura 4,8 → 5,5) e passa a olhar para a plataforma (em vez de 22 m à frente), para a
   plataforma inteira, as duas estátuas e o Penta caberem folgados abaixo do painel elevado.
   No **celular / retrato** a enquadramento da follow-cam não muda (o painel continua centrado).
+
+## PAM-37 — corações fiéis ao MSX; REALISTA sem loop (28/11/2026)
+
+- Corações da fase 1 (despacho `03:B2D9`, tabela `03:B30B`):
+  - **Magenta** (`03:B313`): som `0x26`, +1000 pontos (BCD `DE=0x1000` em `09367h`). Sem turbo.
+  - **Verde** (`03:B31E`): TIME +50 (BCD `E08B += 0x50` com DAA), som `0x27` (`sfx.green`). Sem pontos e sem turbo.
+  - **Ciano** (`03:B331`): voo, `E203=0x0F`, teto 80 px, 1024 ticks (~17,1 s), sons `0x28` + `0x5C`; pouso `0x20`.
+  - **Amarelo** (`03:B35E`): invencibilidade visual 1024 ticks, mesmos `0x28` + `0x5C`; aviso `0x1B` nos últimos 0x80 ticks. Sem escudo de obstáculos na fase 1.
+  - Qualquer cor é ignorada se `E203` for 3 (tropeço), 8 ou `0x0A` (sala). O item de velocidade `E160` é da loja, não do coração.
+- Peixe (`03:B3F3` / `B464`): +1 peixe, **+10 pontos** (`DE=0x0010`), som `0x0C`. Não coleciona em tropeço, queda ou sala.
+- **REALISTA** (`stage1_suno`): a faixa do Saulo ("Run With Me") volta a ter a duração completa (**5.035.714 amostras @ 44,1 kHz, 114,189 s**), −14,0 LUFS / −1,5 dBTP, **sem loop e sem crossfade**. Toca do início ao fim e fica em silêncio; um novo run (ou o fim do poder amarelo/ciano) recomeça do 0. ORIGINAL e REMASTER continuam com o loop 22,400–71,967 s. A faixa do coração amarelo (`yellow_invincible`) mantém o loop 7,221–22,411 s (ver relatório).
+
+## PAM-38 — Lojas da fase 1 (gruta de gelo 3D, ROM salas 3/4) (28/11/2026)
+
+- Buracos da ROM: loja boa no DIST **483 (esquerda)** e **327 (direita)**, loja "do mal" no DIST **183 (direita)**. Cair no meio do buraco entra direto (como antes); TIME fica congelado lá dentro.
+- Linha do tempo capturada no openMSX (`work/shopcap/`): som `0x92` ao cair, Penta pousa em +97 (`0x1F`), texto + música da loja em +148 (`0x6B` boa / `0x6E` do mal). Na saída: jingle `0x9B` / `0x9E`, +154 Penta volta ao buraco da estrada (`0x95`), mesma DIST, mesmo X, velocidade 23, peixes/corações no ar apagados, música da fase recomeça e é preciso apertar ESPAÇO para sair do buraco.
+- Cena: câmera travada, esquimó 3D (barba branca, cajado; parka verde com vermelho na boa, roxo/magenta na do mal) com animações de espera, fala, cumprimento, "sim" e "não"; balcão curvo de gelo, 5 itens 3D girando em pedestais, preço em peixes embaixo; escada de saída + placa SAIR; caça-níquel decorativo (não jogável).
+- Preços: botas 19, chapéu-hélice 15, pistola 10, sino 17, pena dourada 23; loja do mal exatamente 2× (38/30/20/32/46).
+- Controles na loja: `←` `→` movem o cursor (itens já comprados são pulados, dá a volta), `Espaço` / `A` compra ou confirma SAIR. Sem peixe suficiente: som `0x25`, nada é comprado. Cursor `0x23`, compra `0x24` (o cursor avança sozinho).
+- Efeitos (permanentes até um novo jogo — o remake não tem vidas):
+  - **Botas** (`E160`): velocidade máxima 6 → 4.
+  - **Chapéu-hélice** (`E161`, `02:9809`): pulo mais alto; segurando ESPAÇO continua subindo. O chapéu aparece na cabeça do Penta.
+  - **Pistola** (`E162`, som `0x0A`): `M` / botão B, um tiro por vez, 24 ticks. A fase 1 não tem inimigos.
+  - **Sino** (`E166`, som `0x31`, 3 badaladas): toca uma vez quando o warp é armado no DIST 260 (só nesta fase).
+  - **Pena dourada** (`E16F`): dá para mudar a direção no ar.
+- Diálogos via i18next (`js/i18n.js`): pt-BR por padrão, `?lang=en` mostra o texto original da ROM ("MAY I HELP YOU? GET WHATEVER YOU LIKE." etc.).
+- Teste: `capture-shop.py` (entra nas duas lojas, compra com e sem peixe, sai, confere os efeitos). Capturas em `work/screenshots/shop_*.png`.

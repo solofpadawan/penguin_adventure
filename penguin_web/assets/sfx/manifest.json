@@ -222,6 +222,121 @@
    "file": "assets/sfx/cyan_land.wav",
    "sampleRate": 22050,
    "capturedFrom": "work/cyan/run_nokeys.log.regs frame 572 (openMSX 20)"
+  },
+  "green": {
+   "event": "green heart collected (ROM 03:B31E): TIME += 0x50 BCD, sound 0x27",
+   "romId": "0x27",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "r_37_113_1 frames 3494-3529",
+   "instances": 3,
+   "instanceLengthsFrames": {
+    "35": 3
+   },
+   "context": "D=0257 TIME=0165 M=5 E203=1 X=45 FISHN=0006 C0=0 BD=0 A2=0",
+   "file": "assets/sfx/green.wav",
+   "durationSec": 0.623,
+   "bytes": 27508,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop_cursor": {
+   "event": "shop cursor moves (ROM 01:6E9B)",
+   "romId": "0x23",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "shopcap/cap_shop2 frames 2141-2144",
+   "file": "assets/sfx/shop_cursor.wav",
+   "durationSec": 0.077,
+   "bytes": 3426,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop_buy": {
+   "event": "item bought (0x24), cursor auto-advances (0x23)",
+   "romId": "0x24+0x23",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "shopcap/cap_shop2 frames 2281-2324",
+   "file": "assets/sfx/shop_buy.wav",
+   "durationSec": 0.754,
+   "bytes": 33302,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop_refuse": {
+   "event": "too few fish: purchase refused (ROM 01:6F57)",
+   "romId": "0x25",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "shopcap/cap_shop2 frames 2201-2227",
+   "file": "assets/sfx/shop_refuse.wav",
+   "durationSec": 0.466,
+   "bytes": 20588,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "gun": {
+   "event": "gun shot with M (ROM 03:BD8A)",
+   "romId": "0x0A",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "shopcap/cap_shop4 frames 3820-3839",
+   "file": "assets/sfx/gun.wav",
+   "durationSec": 0.355,
+   "bytes": 15716,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "bell": {
+   "event": "bell item warns of the warp hole (ROM 03:B8C4, armed at DIST 260)",
+   "romId": "0x31",
+   "channel": "PSG C (+noise), effect struct E04F",
+   "capturedFrom": "shopcap/cap_shop4 frames 5618-5696",
+   "file": "assets/sfx/bell.wav",
+   "durationSec": 1.322,
+   "bytes": 58342,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop_enter": {
+   "event": "fall into the barter room: 0x92 intro + 0x1F landing + 0x20 text",
+   "romId": "0x92+0x1F+0x20",
+   "channel": "PSG A+B+C",
+   "capturedFrom": "shopcap/cap_music frames 1940-2086",
+   "file": "assets/sfx/shop_enter.wav",
+   "durationSec": 2.104,
+   "bytes": 92846,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop_exit_good": {
+   "event": "END in the good shop (E10D)",
+   "romId": "0x9B",
+   "channel": "PSG A+B+C",
+   "capturedFrom": "shopcap/cap_music frames 5981-6134",
+   "file": "assets/sfx/shop_exit_good.wav",
+   "durationSec": 1.047,
+   "bytes": 46208,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop_exit_grim": {
+   "event": "END in the grim shop (E10D)",
+   "romId": "0x9E",
+   "channel": "PSG A+B+C",
+   "capturedFrom": "shopcap/cap_grim frames 8607-8760",
+   "file": "assets/sfx/shop_exit_grim.wav",
+   "durationSec": 1.053,
+   "bytes": 46484,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
+  },
+  "shop_climb": {
+   "event": "climbing back up to the road (E203=0x13)",
+   "romId": "0x95",
+   "channel": "PSG A+B+C",
+   "capturedFrom": "shopcap/cap_music frames 6135-6216",
+   "file": "assets/sfx/shop_climb.wav",
+   "durationSec": 0.578,
+   "bytes": 25544,
+   "sampleRate": 22050,
+   "peakDbfs": -1.5
   }
  }
 }

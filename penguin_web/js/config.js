@@ -38,7 +38,7 @@ export const TRACK_CFG = {
 // MSX-faithful tuning that is not a raw ROM number (ROM values live in js/stage1Data.js)
 export const MSX_CFG = {
   jumpPeakMeters: 1.7, // ROM peak = 11 px on a 16 px tall penguin; scaled to Penta's 1.68 m
-  boostTicks: 600, // capsule turbo: speedVal may drop to 4 (E160) for 10 s
+  boostTicks: 600, // shop speed item E160 only (not a heart). speedVal may drop to 4 for 10 s
   // Yellow heart (ROM 03:B35E / 02:929F): 0x0400 ticks of "star" power. In the ROM it only protects against enemy objects
   // (01:7170/726B/73CB/759F/767D); Stage 1 craters, cracks, holes and crevasses never read E1F1, so it does NOT protect
   // against them. Set true to make the yellow heart shield Penta from those Stage 1 hazards as well (not ROM-faithful).

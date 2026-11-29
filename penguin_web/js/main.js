@@ -14,6 +14,9 @@ import { STAGE1 } from './stage1Data.js';
 import { Cinematic } from './Cinematic.js';
 import { loader } from './Loader.js';
 import { SfxEngine } from './SfxEngine.js';
+import { ShopGrotto, PENTA_SPOT, LADDER_SPOT, END_SPOT } from './ShopGrotto.js';
+import { buildItem, animateItem, ITEM_IDS } from './ShopItems.js';
+import { t as tr } from './i18n.js';
 
 /*
  * Penguin Adventure 3D — Stage 1 (Trilha da Floresta), MSX-faithful rules.
@@ -328,6 +331,12 @@ function newGame() {
     fallObj: null,
     roomT: 0,
     roomObj: null,
+    shop: null, // barter room state (ROM rooms 3/4), see openShop()
+    items: { shoes: false, propeller: false, gun: false, bell: false, feather: false }, // ROM E160/E161/E162/E166/E16F — kept until a new game
+    prop: null, // propeller-hat jump state (ROM 02:9809)
+    bullet: null, // gun shot (ROM E500, one at a time)
+    bellRung: false,
+    bellT: 0,
     time: STAGE1.header.TIME,
     timeTicks: 0,
     fish: 0,
@@ -398,7 +407,9 @@ function resetGame({ silent = false, music = !silent } = {}) {
     showStageTag();
   }
   SfxEngine.stopAll();
-  if (AE && AE.ready) { try { AE.stopPower(0.08); } catch (e) { /* no overlay */ } }
+  if (AE && AE.ready) { try { AE.stopPower(0.08); AE.stopShop(0.05); } catch (e) { /* no overlay */ } }
+  exitShopView();
+  onItemsChanged();
   if (music && !gated) bgm('restart');
 }
 
@@ -487,16 +498,323 @@ function startFall(obj) {
 }
 
 function enterRoom(obj) {
+  const room = obj.secret ? obj.secret.room : 3;
+  if (room === 3 || room === 4) {
+    openShop(obj, room === 4 ? 'grim' : 'good');
+    return;
+  }
   G.action = 'room';
   G.roomT = 0;
   G.roomObj = obj;
   if (G.yellowT > 0) endYellow({ restoreBgm: false }); // the room has its own music
-  const room = obj.secret ? obj.secret.room : 3;
-  sfx(room === 2 ? 'warp' : 'shop'); // ROM 0xC5 warp jingle / 0x92 barter-room music
-  if (room === 2) toast('WARP · CAVERNA DE GELO (em breve)', 2000);
-  else if (room === 4) toast('LOJA SECRETA “COMPRE ALGO!” (em breve)', 2000);
-  else toast('LOJA SECRETA (em breve)', 2000);
+  sfx('warp'); // ROM 0xC5 warp jingle
+  toast('WARP · CAVERNA DE GELO (em breve)', 2000);
 }
+
+// ------------------------------------------------------------------ barter shop (ROM rooms 3 = good, 4 = grim)
+// Timeline straight from openMSX traces of the ROM (work/shopcap/cap_*.log, 60 Hz ticks):
+//   hit: E203=0x12, sound 0x92, TIME frozen · +97 room drawn, Penta drops (E203=0x11, 0x1F landing) ·
+//   +148 text + room music 0x6B (grim 0x6E) · cursor ←/→ (0x23), SPACE buys (0x24, cursor auto-advances) or refuses (0x25) ·
+//   END: exit text + jingle 0x9B (grim 0x9E) · +154 back on the road at the same DIST and X, speed 23, fish/hearts in
+//   flight cleared, climb animation 0x13 with sound 0x95 · +82 state 4 (in the hole): stage BGM restarts (0x44),
+//   TIME runs again and SPACE climbs out (like a crevasse).
+const SHOP_PRICES = { good: [19, 15, 10, 17, 23], grim: [38, 30, 20, 32, 46] }; // ROM bank 11 shop table; grim = 2×
+const SHOP_T = { sink: 60, land: 96, greet: 148, byeOut: 154, rise: 82, drop: 4.3 };
+const BELL_DIST = 260; // ROM 03:B8C4: the bell rings (0x31, three strokes) when the warp secret is armed at DIST 260
+const grotto = new ShopGrotto({ mobile: MOBILE_GFX });
+const shopEl = {
+  ui: document.getElementById('shop-ui'),
+  title: document.getElementById('shop-title'),
+  balloon: document.getElementById('shop-balloon'),
+  text: document.getElementById('shop-text'),
+  name: document.getElementById('shop-name'),
+  desc: document.getElementById('shop-desc'),
+  help: document.getElementById('shop-help'),
+  fade: document.getElementById('shop-fade'),
+  items: document.getElementById('hud-items'),
+};
+let itemIcons = null;
+let pentaHat = null;
+
+function shopNextFree(from, dir) {
+  // cursor stops: 0..4 items (owned ones are skipped, ROM 01:6C85), 5 = END
+  let c = from;
+  for (let k = 0; k < 6; k++) {
+    c = (c + dir + 6) % 6;
+    if (c === 5 || !G.items[ITEM_IDS[c]]) return c;
+  }
+  return 5;
+}
+
+function openShop(obj, type) {
+  G.action = 'room';
+  G.roomT = 0;
+  G.roomObj = obj;
+  if (G.yellowT > 0) endYellow({ restoreBgm: false }); // the room has its own music
+  bgm('stop');
+  sfx('shop_enter'); // ROM 0x92 intro (+ 0x1F landing, 0x20 text) — one capture, same timing as the ROM
+  const first = !G.items[ITEM_IDS[0]] ? 0 : shopNextFree(0, 1);
+  G.shop = {
+    type, obj, phase: 'sink', t: 0, inside: false, cursor: first, entryX: G.x, entryS: G.s,
+    text: '', typed: 0, byeT: 0, riseT: 0, refuseT: 0, refuseN: 0, py: SHOP_T.drop, pyLast: SHOP_T.drop, yaw: 0, happyT: 0,
+    pos: PENTA_SPOT.clone(), walking: false,
+  };
+  input.clearPresses();
+}
+
+function enterGrotto() {
+  const S = G.shop;
+  S.inside = true;
+  grotto.open({ type: S.type, owned: G.items, prices: SHOP_PRICES[S.type], endLabel: tr('shop.endSign') });
+  grotto.setCursor(S.cursor);
+  grotto.attachPenta(penguin.root);
+  penguin.root.rotation.set(0, 0, 0);
+  penguin.root.position.copy(PENTA_SPOT);
+  flightCloud.hide();
+  shopEl.ui.classList.remove('hidden');
+  document.body.classList.add('in-shop');
+  shopEl.ui.classList.toggle('grim', S.type === 'grim');
+  shopEl.title.textContent = tr('shop.title');
+  shopEl.text.textContent = '';
+  shopEl.balloon.classList.add('hidden');
+  updateShopCaption();
+  onResize();
+}
+
+function leaveGrotto() {
+  const S = G.shop;
+  S.inside = false;
+  scene.add(penguin.root);
+  penguin.root.rotation.set(0, 0, 0);
+  penguin.root.scale.setScalar(1.22);
+  shopEl.ui.classList.add('hidden');
+  document.body.classList.remove('in-shop');
+  // ROM 01:7012: same DIST, X restored (E0AA), speed 23 (01:62A4), fish / hearts in flight cleared (E280–E3FF)
+  G.x = G.prevX = S.entryX;
+  G.s = G.prevS = S.entryS;
+  G.speedVal = SP.start;
+  G.upCount = G.downCount = 0;
+  for (const f of [...objects.fish]) objects.removeFish(f);
+  for (const c of [...objects.capsules]) objects.removeCapsule(c);
+  G.y = G.prevY = -1.9;
+  S.phase = 'rise';
+  S.riseT = 0;
+  sfx('shop_climb'); // ROM 0x95
+}
+
+function shopSay(key) {
+  const S = G.shop;
+  S.text = tr(key);
+  S.typed = 0;
+  shopEl.text.textContent = '';
+  shopEl.balloon.classList.remove('hidden');
+}
+
+function shopSelect() {
+  const S = G.shop;
+  if (S.cursor === 5) {
+    S.phase = 'bye';
+    S.byeT = 0;
+    shopSay(`shop.${S.type}.bye`);
+    grotto.keeper.play('bye');
+    if (AE && AE.ready) { try { AE.stopShop(0.12); } catch (e) { /* no shop music */ } }
+    sfx(S.type === 'grim' ? 'shop_exit_grim' : 'shop_exit_good'); // ROM 0x9B / 0x9E
+    updateShopCaption();
+    return;
+  }
+  const id = ITEM_IDS[S.cursor];
+  const price = SHOP_PRICES[S.type][S.cursor];
+  if (G.items[id]) return;
+  if (G.fish < price) {
+    // ROM 01:6F57: not enough fish → sound 0x25, nothing else happens
+    sfx('shop_refuse');
+    grotto.refuse(S.cursor);
+    grotto.keeper.play('shake');
+    S.refuseT = 75;
+    S.refuseN = price - G.fish;
+    updateShopCaption();
+    return;
+  }
+  G.fish -= price; // ROM 01:6F86: BCD subtract from E089
+  G.items[id] = true;
+  sfx('shop_buy'); // ROM 0x24 (+ 0x23 for the cursor auto-advance)
+  grotto.setOwned(S.cursor, true);
+  grotto.keeper.play('nod');
+  S.happyT = 50;
+  S.cursor = shopNextFree(S.cursor, 1);
+  grotto.setCursor(S.cursor);
+  onItemsChanged();
+  updateShopCaption();
+}
+
+function updateShopCaption() {
+  const S = G.shop;
+  if (!S) return;
+  const c = S.cursor;
+  if (c === 5) {
+    shopEl.name.textContent = tr('shop.item.end');
+    shopEl.desc.textContent = tr('shop.desc.end');
+  } else {
+    const id = ITEM_IDS[c];
+    const price = SHOP_PRICES[S.type][c];
+    shopEl.name.innerHTML = `${tr(`shop.item.${id}`)} <span class="price">🐟 ${price}</span>`;
+    shopEl.desc.textContent = S.refuseT > 0 ? tr('shop.noFish', { count: S.refuseN, n: S.refuseN }) : tr(`shop.desc.${id}`);
+  }
+  shopEl.desc.classList.toggle('bad', S.refuseT > 0 && c !== 5);
+  shopEl.help.textContent = S.phase === 'bye' ? '' : tr('shop.help');
+}
+
+/** One logic tick inside the shop (action 'room'). TIME is frozen by the caller. */
+function shopTick(jumpPressed) {
+  const S = G.shop;
+  S.t += 1;
+  if (S.happyT > 0) S.happyT -= 1;
+  if (S.refuseT > 0) {
+    S.refuseT -= 1;
+    if (S.refuseT === 0) updateShopCaption();
+  }
+  if (S.typed < S.text.length && S.t % 2 === 0) {
+    S.typed += 1;
+    shopEl.text.textContent = S.text.slice(0, S.typed);
+  }
+  grotto.keeper.setTalking(S.typed < S.text.length);
+  switch (S.phase) {
+    case 'sink':
+      // ROM E203=0x12: Penta drops into the hole on the road
+      G.y = THREE.MathUtils.lerp(G.y, -1.9, 0.12);
+      if (S.t >= SHOP_T.sink) {
+        S.phase = 'drop';
+        enterGrotto();
+      }
+      break;
+    case 'drop': {
+      // ROM E203=0x11: falls in from the ceiling hole, lands on 0x1F
+      const u = Math.min(1, (S.t - SHOP_T.sink) / (SHOP_T.land - SHOP_T.sink));
+      S.pyLast = S.py;
+      S.py = SHOP_T.drop * (1 - u * u);
+      if (u >= 1) {
+        S.py = 0;
+        S.phase = 'wait';
+      }
+      break;
+    }
+    case 'wait':
+      if (S.t >= SHOP_T.greet) {
+        S.phase = 'browse';
+        shopSay(`shop.${S.type}.greet`);
+        grotto.keeper.play('greet');
+        if (AE && AE.ready) { try { AE.playShop(S.type); } catch (e) { console.warn('[shop bgm]', e); } }
+        input.clearPresses();
+      }
+      break;
+    case 'browse': {
+      let moved = 0;
+      if (input.takePress('left')) moved = -1;
+      else if (input.takePress('right')) moved = 1;
+      if (moved) {
+        const c = shopNextFree(S.cursor, moved);
+        if (c !== S.cursor) {
+          S.cursor = c;
+          S.refuseT = 0;
+          grotto.setCursor(c);
+          sfx('shop_cursor'); // ROM 0x23
+          updateShopCaption();
+        }
+      }
+      if (jumpPressed || input.takePress('enter')) shopSelect();
+      break;
+    }
+    case 'bye': {
+      S.byeT += 1;
+      // turn to the ladder, waddle over and climb up (the ROM simply cuts after 154 ticks)
+      const foot = new THREE.Vector3(LADDER_SPOT.x - 0.2, 0, LADDER_SPOT.z + 0.4);
+      if (S.byeT > 24 && S.byeT <= 74) {
+        const u = THREE.MathUtils.smoothstep(S.byeT, 24, 74);
+        S.pos.lerpVectors(PENTA_SPOT, foot, u);
+        S.walking = true;
+      } else if (S.byeT > 74) {
+        S.walking = false;
+        S.pos.copy(foot);
+        S.pyLast = S.py;
+        S.py = Math.min(4.6, (S.byeT - 78) * 0.055) * (S.byeT > 78 ? 1 : 0);
+      }
+      if (S.byeT >= SHOP_T.byeOut) leaveGrotto();
+      break;
+    }
+    case 'rise':
+      // ROM E203=0x13: Penta climbs back up into the hole on the road (Y 192 → 151), still frozen in time
+      S.riseT += 1;
+      G.y = THREE.MathUtils.lerp(-1.9, -0.74, Math.min(1, S.riseT / SHOP_T.rise));
+      if (S.riseT >= SHOP_T.rise) {
+        G.action = 'fall'; // ROM E203=4: in the hole, SPACE climbs out after the usual wait
+        G.fallT = 0;
+        G.fallObj = { secret: null, shopExit: true };
+        G.shop = null;
+        bgm('restart'); // ROM 0x44: the stage music restarts
+      }
+      break;
+    default:
+  }
+}
+
+/** Leave the grotto view immediately (new game / warp while inside). */
+function exitShopView() {
+  if (penguin.root.parent !== scene) scene.add(penguin.root);
+  penguin.root.scale.setScalar(1.22);
+  document.body.classList.remove('in-shop');
+  if (shopEl.ui) shopEl.ui.classList.add('hidden');
+  if (shopEl.fade) shopEl.fade.style.opacity = '0';
+}
+
+function shopFadeAlpha() {
+  const S = G.shop;
+  if (!S) return 0;
+  if (S.phase === 'sink') return THREE.MathUtils.smoothstep(S.t, 28, SHOP_T.sink - 2);
+  if (S.phase === 'drop' && S.t < SHOP_T.sink + 18) return 1 - (S.t - SHOP_T.sink) / 18;
+  if (S.phase === 'bye') return THREE.MathUtils.smoothstep(S.byeT, 120, SHOP_T.byeOut - 2);
+  if (S.phase === 'rise') return Math.max(0, 1 - S.riseT / 16);
+  return 0;
+}
+
+function renderShop(dt) {
+  const S = G.shop;
+  grotto.update(dt);
+  // Penta: facing the counter, turning a little towards the selected item
+  let yaw;
+  if (S.phase === 'bye' && S.byeT > 12) {
+    const foot = new THREE.Vector3(LADDER_SPOT.x - 0.2, 0, LADDER_SPOT.z + 0.4);
+    yaw = S.byeT > 74 ? -0.5 : Math.atan2(-(foot.x - S.pos.x), -(foot.z - S.pos.z));
+  } else {
+    const tgt = S.cursor === 5 ? END_SPOT : grotto.slots[S.cursor].holder.position;
+    yaw = Math.atan2(-(tgt.x - PENTA_SPOT.x), -(tgt.z - PENTA_SPOT.z)) * 0.55;
+  }
+  let dy = yaw - S.yaw;
+  while (dy > Math.PI) dy -= Math.PI * 2;
+  while (dy < -Math.PI) dy += Math.PI * 2;
+  S.yaw += dy * Math.min(1, dt * 8);
+  penguin.root.position.set(S.pos.x, 0, S.pos.z);
+  penguin.root.rotation.set(0, S.yaw, 0);
+  const airborne = S.phase === 'drop' || (S.phase === 'bye' && S.byeT > 78);
+  penguin.update(dt, {
+    speed: S.walking ? 4.5 : 0,
+    steer: 0,
+    onGround: !airborne,
+    jumpY: S.py,
+    happy: S.happyT > 0 ? 1 : 0,
+  });
+  if (pentaHat) animateItem(pentaHat, performance.now() / 1000, { active: false });
+  grotto.render(renderer);
+  // speech balloon next to the keeper's head
+  const head = grotto.project(grotto.keeperHead());
+  const W = renderer.domElement.clientWidth, H = renderer.domElement.clientHeight;
+  const narrow = W < 700;
+  const bx = narrow ? W * 0.5 : Math.min(W - 20, head.x * W + 70);
+  const by = narrow ? Math.max(58, head.y * H - 120) : Math.max(70, head.y * H - 40);
+  shopEl.balloon.style.left = `${bx}px`;
+  shopEl.balloon.style.top = `${by}px`;
+  shopEl.balloon.classList.toggle('narrow', narrow);
+}
+
 
 function climbOut() {
   // ROM: new SPACE press after the wait climbs out and resets speed to 23
@@ -504,6 +822,7 @@ function climbOut() {
   G.jumpT = 0;
   G.jumpBase = G.y;
   G.jumpSteer = 0; // climbing out of a crevasse goes straight up
+  G.prop = null; // the ROM climbs out with the normal jump table
   sfx('jump'); // the ROM reuses the jump effect (0x03) when Penta climbs out
   G.speedVal = SP.start;
   G.upCount = G.downCount = 0;
@@ -545,18 +864,19 @@ function checkCollisions() {
 function catchFish(f) {
   objects.removeFish(f);
   G.fish += 1;
-  G.score += 500;
+  G.score += 10; // ROM 03:B464: DE=0x0010 → add-score 09367h (BCD +10)
   sfx('fish'); // ROM 0x0C
   G.happyT = 40;
   objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT * 0.75, 0), 16);
-  toast('+500  PEIXE!', 700);
+  toast('+10  PEIXE!', 700);
 }
 
 function updateFish() {
   for (const f of [...objects.fish]) {
     f.t += 1;
     const p = StageObjects.fishPose(f, f.t, LANE);
-    const canCatch = G.action === 'run' || G.action === 'jump' || G.action === 'stumble' || flying();
+    // ROM 03:B3E4: ret if E203 is 3 (stumble), 4 (fall), 8 or 0x0A (room).
+    const canCatch = G.action === 'run' || G.action === 'jump' || flying();
     if (canCatch && Math.abs(p.relD) < 1.0 && Math.abs(p.x - G.x) < 0.95 && p.h > G.y - 0.2 && p.h < G.y + PENTA_HEIGHT + 0.25) {
       catchFish(f);
       continue;
@@ -746,7 +1066,8 @@ function updateCapsules(d) {
     // Pickup only when Penta's 3D body overlaps the visible heart mesh in x, y and z.
     // The old ROM 03:B2D9 32 px X window (~2.2 m) plus no depth check let a jump collect
     // the heart from HEART_DEPTH metres away without touching it.
-    const canPick = c.colorIndex !== HEART_COLOR.CYAN || G.action === 'run' || G.action === 'jump' || flying(); // ROM 03:B2D9 ignores hearts while stumbling / in a crevasse
+    // ROM 03:B2D9: ret if E203 is 3 (stumble), 8 or 0x0A (room). Fall (E203=4) is still allowed.
+    const canPick = G.action !== 'stumble' && G.action !== 'room';
     if (canPick && heartOverlapsPenta(p, { x: G.x, y: G.y, relD: 0, ...PENTA_BOX })) {
       objects.removeCapsule(c);
       if (c.colorIndex === HEART_COLOR.CYAN) {
@@ -757,12 +1078,21 @@ function updateCapsules(d) {
         startYellow();
         continue;
       }
+      if (c.colorIndex === HEART_COLOR.GREEN) {
+        // ROM 03:B31E: E08B += 0x50 BCD with DAA (TIME +50), sound 0x27. No score, no speed item.
+        G.time = Math.min(9999, G.time + 50);
+        sfx('green'); // ROM 0x27
+        G.happyT = 40;
+        objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT, 0), 22, 0x8cff9a);
+        toast('TIME +50', 1300);
+        continue;
+      }
+      // MAGENTA (ROM 03:B313): sound 0x26, then jp 09367h with DE=0x1000 (BCD +1000). No turbo.
       G.score += 1000;
       sfx('capsule'); // ROM 0x26
-      G.boostTicks = MSX_CFG.boostTicks;
       G.happyT = 40;
-      objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT, 0), 22, 0x8cff9a);
-      toast('CORAÇÃO! TURBO  +1000', 1300);
+      objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT, 0), 22, 0xff8ad8);
+      toast('+1000', 1300);
       continue;
     }
     // Despawn only after a full sideways crossing (ROM: X < 0x08 or X >= 0xE9).
@@ -771,8 +1101,117 @@ function updateCapsules(d) {
   }
 }
 
+// ------------------------------------------------------------------ item effects
+// ROM 02:989C propeller jump table (px per step of 4 ticks, negative = up) and 02:9896 release remap.
+const PROP_TABLE = [-6, -5, -5, -4, -3, -2, -2, -1, -1, -1, 1, 1, 1, 2, 2, 3, 4, 5, 5, 6];
+const PROP_REMAP = [14, 13, 12, 11, 10, 9];
+/** One tick of the propeller-hat jump. Returns true when it lands. */
+function propStep() {
+  const P = G.prop;
+  let step = false;
+  if (P.phase === 1) {
+    // rising: once E208 >= 4, letting go of SPACE mirrors the jump into its descent
+    if (P.idx >= 4 && P.idx !== 255 && !input.jump) {
+      P.idx = PROP_REMAP[P.idx - 4];
+      P.phase = 2;
+    } else if (G.tick % 4 === 0) {
+      P.idx = (P.idx + 1) & 0xff;
+      if (P.idx === 10) {
+        P.idx = 9;
+        P.phase = 2;
+      } else step = true;
+    }
+  } else if (G.tick % 4 === 0) {
+    P.idx += 1;
+    if (P.idx >= 20) return true;
+    step = true;
+  }
+  if (step) {
+    P.rate = -PROP_TABLE[P.idx] / 4; // spread each ROM step over its 4 ticks (smooth in 3D)
+    P.rem = 4;
+  }
+  if (P.rem > 0) {
+    P.px += P.rate;
+    P.rem -= 1;
+  }
+  G.y = Math.max(0, P.px) * JUMP_SCALE;
+  return false;
+}
+
+function endJump() {
+  G.action = 'run';
+  G.y = 0;
+  G.jumpBase = 0;
+  G.prop = null;
+  if (objects.capsules.length) sfx('capsule_cycle'); // ROM 0x0D with the colour cycle
+  objects.cycleCapsuleColors({ powerActive: G.yellowT > 0 || G.flyT > 0 });
+}
+
+function fireGun() {
+  // ROM: bullet sprite 0x34 (red) at Penta X+8, Y−10, moving up the screen 1 px/tick for 0x18 ticks, sound 0x0A
+  G.bullet = { t: 0, x: G.x + 0.32, y: G.y + PENTA_HEIGHT * 0.55 };
+  sfx('gun');
+  // Stage 1 has no enemies, so the shot only flies (nothing to hit until later stages)
+}
+
+const bulletMesh = (() => {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.22, 6, 12), new THREE.MeshBasicMaterial({ color: 0xff3a2a, toneMapped: false }));
+  core.rotation.x = Math.PI / 2;
+  g.add(core);
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff6a40, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  g.add(glow);
+  const trail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.07, 1.2, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xffa060, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  trail.rotation.x = Math.PI / 2;
+  trail.position.z = 0.7;
+  g.add(trail);
+  g.visible = false;
+  scene.add(g);
+  return g;
+})();
+
+/** Owned items: HUD row, Penta's propeller hat, the touch gun button. */
+function onItemsChanged() {
+  const owned = ITEM_IDS.filter((id) => G.items[id]);
+  if (owned.length && !itemIcons) {
+    try { itemIcons = grotto.snapshotIcons(renderer); } catch (e) { console.warn('[icons]', e); itemIcons = {}; }
+  }
+  if (shopEl.items) {
+    shopEl.items.innerHTML = owned.map((id) => `<span class="it it-${id}" title="${tr(`shop.item.${id}`)}">${itemIcons && itemIcons[id] ? `<img alt="" src="${itemIcons[id]}">` : id}${id === 'gun' ? '<kbd>M</kbd>' : ''}</span>`).join('');
+    shopEl.items.classList.toggle('hidden', !owned.length);
+  }
+  setPentaHat(G.items.propeller);
+  if (window.PENGUIN_TOUCH_API && window.PENGUIN_TOUCH_API.setGun) window.PENGUIN_TOUCH_API.setGun(G.items.gun);
+}
+
+function setPentaHat(on) {
+  const body = penguin.joints && penguin.joints.BodyPivot;
+  if (!body) return;
+  if (on && !pentaHat) {
+    pentaHat = buildItem('propeller', MOBILE_GFX ? 'low' : 'high');
+    pentaHat.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    // place it on the crown of the head, in BodyPivot space (measured from the GLB)
+    const inv = new THREE.Matrix4().copy(body.matrixWorld).invert();
+    const box = new THREE.Box3();
+    penguin.root.updateWorldMatrix(true, true);
+    body.traverse((o) => {
+      if (!o.isMesh || /Wing|Foot/i.test(o.name) || /Wing|Foot/i.test(o.parent && o.parent.name)) return;
+      const b = new THREE.Box3().setFromObject(o).applyMatrix4(inv);
+      box.union(b);
+    });
+    const ws = body.getWorldScale(new THREE.Vector3());
+    const top = box.isEmpty() ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2);
+    pentaHat.scale.setScalar(0.9 / Math.max(1e-3, ws.x));
+    pentaHat.position.copy(top).add(new THREE.Vector3(0, -0.035 / Math.max(1e-3, ws.y), 0));
+    pentaHat.rotation.set(-0.12, Math.PI, 0);
+    body.add(pentaHat);
+  }
+  if (pentaHat) pentaHat.visible = !!on;
+}
+
 // ------------------------------------------------------------------ fixed tick
 function logicTick() {
+  input.pollGamepad();
   G.tick += 1;
   G.prevS = G.s;
   G.prevX = G.x;
@@ -822,7 +1261,7 @@ function logicTick() {
   if (canControl) {
     const up = input.up;
     const down = input.down;
-    const minV = G.boostTicks > 0 ? SP.minWithItem : SP.min;
+    const minV = G.items.shoes || G.boostTicks > 0 ? SP.minWithItem : SP.min; // ROM 02:91D0: E160 shoes → top speed 4
     if (up && !down) {
       G.downCount = 0;
       G.upCount += 1;
@@ -845,7 +1284,8 @@ function logicTick() {
     // steering: 1 px per tick (ROM E205), clamped to the road.
     // MSX: no air control — while airborne Penta keeps the direction captured at take-off.
     const steerIn = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    const steer = G.action === 'jump' ? G.jumpSteer : steerIn;
+    // golden feather (ROM E16F bit 0): the jump states read the live direction (E209) instead of the take-off one (E20A)
+    const steer = G.action === 'jump' ? (G.items.feather ? steerIn : G.jumpSteer) : steerIn;
     G.steerIn = steerIn;
     G.vx = steer * PX * 60;
     G.x = THREE.MathUtils.clamp(G.x + steer * PX, -LANE, LANE);
@@ -861,7 +1301,17 @@ function logicTick() {
     G.jumpT = 0;
     G.jumpBase = 0;
     G.jumpSteer = G.steerIn || 0; // lock the take-off direction (straight / left / right)
+    // propeller hat (ROM E161): jump state 2 — taller table, held SPACE keeps rising (02:9809)
+    G.prop = G.items.propeller ? { idx: 255, phase: 1, px: 0, rate: 0, rem: 0 } : null;
     sfx('jump'); // ROM 0x03
+  }
+
+  // gun (ROM 03:BD8A): M / gamepad B / touch B, one shot at a time (E500), not while stumbling / in a hole / in a room
+  const gunPressed = input.takePress('gun');
+  if (gunPressed && G.items.gun && !G.bullet && (G.action === 'run' || G.action === 'jump' || flying())) fireGun();
+  if (G.bullet) {
+    G.bullet.t += 1;
+    if (G.bullet.t >= 24) G.bullet = null; // 0x18 ticks, then the slot clears
   }
 
   switch (G.action) {
@@ -873,6 +1323,10 @@ function logicTick() {
       break;
     case 'jump': {
       G.jumpT += 1;
+      if (G.prop) {
+        if (propStep()) endJump();
+        break;
+      }
       G.y = jumpHeight(G.jumpT) + G.jumpBase * Math.max(0, 1 - G.jumpT / (JUMP_TICKS * 0.5));
       if (G.jumpT >= JUMP_TICKS) {
         G.action = 'run';
@@ -909,6 +1363,10 @@ function logicTick() {
       break;
     }
     case 'room': {
+      if (G.shop) {
+        shopTick(jumpPressed);
+        break;
+      }
       G.roomT += 1;
       G.y = THREE.MathUtils.lerp(G.y, -1.9, 0.2);
       if (G.roomT >= 110) {
@@ -932,6 +1390,15 @@ function logicTick() {
   checkCollisions();
   updateFish();
   updateCapsules(d);
+  if (G.items.bell && !G.bellRung && d <= BELL_DIST) {
+    G.bellRung = true; // once per stage (E166 is cleared at the stage start, 03:B9F9)
+    G.bellT = 90;
+    sfx('bell');
+    toast(tr('toast.bell'), 1300);
+    const bi = shopEl.items && shopEl.items.querySelector('.it-bell');
+    if (bi) { bi.classList.remove('ring'); void bi.offsetWidth; bi.classList.add('ring'); }
+  }
+  if (G.bellT > 0) G.bellT -= 1;
 
   if (d <= STAGE1.endOfStage.goalDist) {
     if (flying()) endFly({ restoreBgm: false, toRun: true }); // ROM 06:6610: the flight timer is forced to 1 at the goal
@@ -1053,6 +1520,7 @@ function onResize() {
   c.style.left = '0';
   c.style.top = '0';
   cinematic.setSize(w, h);
+  grotto.resize(w, h);
   applyViewChrome(w, h, portTouch);
 }
 window.addEventListener('resize', onResize);
@@ -1168,7 +1636,25 @@ function frame(now) {
 
 function render(frameDt, alpha) {
   const dt = Math.min(frameDt, 0.04); // keeps Penta's squash spring stable on slow frames
+  if (shopEl.fade) {
+    const a = shopFadeAlpha();
+    shopEl.fade.style.opacity = a > 0.001 ? a.toFixed(3) : '0';
+  }
+  if (G.shop && G.shop.inside) {
+    renderShop(dt);
+    updateHud();
+    return;
+  }
   syncPenguin(dt, alpha);
+  // gun shot (relative to Penta: the ROM moves it up the screen, i.e. away down the road)
+  if (G.bullet) {
+    const bt = G.bullet.t + alpha;
+    bulletMesh.visible = true;
+    // ROM: 1 px/tick up the screen for 24 ticks and the sprite shrinks → a short shot just ahead of Penta (~8 m)
+    bulletMesh.position.set(G.bullet.x, roadSurfaceY(G.bullet.x) + G.bullet.y + 0.05 * Math.sin(bt), -0.8 - bt * 0.32);
+    bulletMesh.scale.setScalar(1.7 - 0.8 * Math.min(1, bt / 24));
+  } else bulletMesh.visible = false;
+  if (pentaHat && pentaHat.visible) animateItem(pentaHat, performance.now() / 1000, { active: G.action === 'jump' && !!G.prop });
   track.getFrame(view.s, playerFrame);
   road.update(view.s, playerFrame);
   forest.update(view.s, playerFrame);
@@ -1344,12 +1830,17 @@ window.__game = {
     G.god = !!on;
   },
   /** Teleport to a DIST value (fresh run state), spawning what the ROM would show there. */
-  warpTo(d, { speedVal = SP.start, x = 0 } = {}) {
+  warpTo(d, { speedVal = SP.start, x = 0, keepItems = false } = {}) {
     objects.reset();
     flightCloud.hide();
     const god = G.god;
+    const items = G.items;
+    const fish = G.fish;
     G = newGame();
     G.god = god;
+    if (keepItems) { G.items = { ...items }; G.fish = fish; }
+    exitShopView();
+    if (AE && AE.ready) { try { AE.stopShop(0.03); } catch (e) { /* none */ } }
     G.s = G.prevS = track.sAtDist(d);
     G.speedVal = speedVal;
     G.x = G.prevX = x;
@@ -1360,11 +1851,41 @@ window.__game = {
       o.spawnTick = -100;
       if (o.rec.fishLaunchDist != null && d < o.rec.fishLaunchDist - 1) o.fishLaunched = true;
     }
+    if (d < BELL_DIST) G.bellRung = true;
     hideOverlay();
+    onItemsChanged();
   },
   setTime(v) {
     G.time = v;
   },
+  setFish(n) {
+    G.fish = n;
+  },
+  /** Test hook: own / drop shop items, e.g. setItems({ gun: true }). */
+  setItems(obj = {}) {
+    for (const k of ITEM_IDS) if (k in obj) G.items[k] = !!obj[k];
+    onItemsChanged();
+    return { ...G.items };
+  },
+  get items() {
+    return { ...G.items };
+  },
+  get shop() {
+    const S = G.shop;
+    if (!S) return null;
+    return { type: S.type, phase: S.phase, t: S.t, inside: S.inside, cursor: S.cursor, text: S.text, typed: S.typed, byeT: S.byeT, riseT: S.riseT, refuseT: S.refuseT, prices: SHOP_PRICES[S.type] };
+  },
+  get bullet() {
+    return G.bullet ? { ...G.bullet } : null;
+  },
+  get prop() {
+    return G.prop ? { ...G.prop } : null;
+  },
+  get bell() {
+    return { rung: G.bellRung, t: G.bellT };
+  },
+  grotto,
+  shopPrices: SHOP_PRICES,
   /** Test hook: put the follow camera straight on its target (no smoothing lag after warpTo). */
   snapCamera() {
     view.camX = G.x * CAMERA_CFG.followX;
@@ -1462,6 +1983,19 @@ async function warmUp(task, wantCinematic) {
     render(1 / 60, 1);
     await nextFrame();
     task.progress(++k / steps, `pré-aquecendo cenário · DIST ${d}`);
+  }
+  // barter grotto: IBL + shaders compiled now, so the first shop visit does not stutter
+  try {
+    grotto.buildEnv(renderer);
+    grotto.open({ type: 'good', owned: {}, prices: SHOP_PRICES.good, endLabel: tr('shop.endSign') });
+    grotto.update(1 / 60);
+    if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(grotto.scene, grotto.camera);
+    else renderer.compile(grotto.scene, grotto.camera);
+    grotto.render(renderer);
+    itemIcons = grotto.snapshotIcons(renderer);
+    await nextFrame();
+  } catch (e) {
+    console.warn('[shop warm-up]', e);
   }
   G.god = god;
   resetGame({ silent: true });

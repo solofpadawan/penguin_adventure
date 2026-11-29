@@ -3,7 +3,7 @@
  * Captions/tooltips in pt-BR, English when the browser language is not Portuguese (labels *_en in AudioEngine).
  * Auto-hides after 2.5 s without mouse movement (body.idle), wakes on mousemove / touch.
  * Buttons never take focus (keyboard stays with the game) and their clicks never reach the start gate / canvas.
- * Keys: M = som on/off, F = tela cheia.
+ * Keys: F = tela cheia (M is the gun key — Saulo: no mute shortcut; mute only via the SOM button).
  */
 export function installAudioBar(AE) {
   const L0 = (AE && AE.labels) || {
@@ -23,9 +23,9 @@ export function installAudioBar(AE) {
     `<button data-m="psg" title="${L.psg.title}">${L.psg.caption}</button>` +
     `<button data-m="fm" title="${L.fm.title}">${L.fm.caption}</button>` +
     `<button data-m="suno" title="${L.suno.title}">${L.suno.caption}</button>` +
-    '<span class="sep"></span><button id="bMute" title="Som liga/desliga (M)"></button>' +
+    '<span class="sep"></span><button id="bMute" title="Som liga/desliga"></button>' +
     (fsOK ? '<span class="sep"></span><button id="bFull" title="Tela cheia (F)">TELA CHEIA</button>' : '') +
-    '<span class="hint">M = som · F = tela cheia</span>';
+    '<span class="hint">F = tela cheia</span>';
   document.body.appendChild(bar);
 
   const trackBtns = [...bar.querySelectorAll('button[data-m]')];
@@ -83,8 +83,8 @@ export function installAudioBar(AE) {
   });
   window.addEventListener('keydown', (e) => {
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.code === 'KeyM' && AE) AE.toggleMuted();
-    else if (e.code === 'KeyF' && fsOK) toggleFull();
+    // M is the gun key (Space jumps, M shoots); mute is only the on-screen SOM button
+    if (e.code === 'KeyF' && fsOK) toggleFull();
   });
 
   let t = 0;

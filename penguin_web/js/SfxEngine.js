@@ -9,13 +9,16 @@
  *   SfxEngine.load(onProgress?) -> Promise     onProgress(fraction, detail)
  *   SfxEngine.unlock()
  *   SfxEngine.play(name, { gain })            jump · stumble · fall · fish · capsule · capsule_cycle · time_low ·
- *                                              clear · time_over · warp · shop · yellow_pick · yellow_warn · cyan_land  (climb reuses 'jump', like the ROM; yellow invincibility music lives in AudioEngine.playPower)
+ *                                              clear · time_over · warp · shop · yellow_pick · yellow_warn · cyan_land · green ·
+ *                                              shop_enter · shop_cursor · shop_buy · shop_refuse · shop_exit_good/grim · shop_climb · gun · bell  (climb reuses 'jump', like the ROM; yellow invincibility music lives in AudioEngine.playPower)
  *   SfxEngine.stopAll() · setMuted(b) · muted · ready · names · log (last plays, for tests)
  */
-const NAMES = ['jump', 'stumble', 'fall', 'fish', 'capsule', 'capsule_cycle', 'time_low', 'clear', 'time_over', 'warp', 'shop', 'yellow_pick', 'yellow_warn', 'cyan_land'];
+const NAMES = ['jump', 'stumble', 'fall', 'fish', 'capsule', 'capsule_cycle', 'time_low', 'clear', 'time_over', 'warp', 'shop', 'yellow_pick', 'yellow_warn', 'cyan_land', 'green',
+  'shop_enter', 'shop_cursor', 'shop_buy', 'shop_refuse', 'shop_exit_good', 'shop_exit_grim', 'shop_climb', 'gun', 'bell'];
 // MSX balance: effects replace one of the three PSG voices, so they sit a bit above the music; jingles play alone.
-const GAIN = { jump: 0.62, stumble: 0.6, fall: 0.66, fish: 0.66, capsule: 0.66, capsule_cycle: 0.5, time_low: 0.55, clear: 0.8, time_over: 0.8, warp: 0.8, shop: 0.7, yellow_pick: 0.66, yellow_warn: 0.55, cyan_land: 0.7 };
-const EXCLUSIVE = new Set(['clear', 'time_over', 'warp', 'shop']); // jingles stop every other effect
+const GAIN = { jump: 0.62, stumble: 0.6, fall: 0.66, fish: 0.66, capsule: 0.66, capsule_cycle: 0.5, time_low: 0.55, clear: 0.8, time_over: 0.8, warp: 0.8, shop: 0.7, yellow_pick: 0.66, yellow_warn: 0.55, cyan_land: 0.7, green: 0.66,
+  shop_enter: 0.75, shop_cursor: 0.55, shop_buy: 0.66, shop_refuse: 0.66, shop_exit_good: 0.75, shop_exit_grim: 0.75, shop_climb: 0.66, gun: 0.62, bell: 0.7 };
+const EXCLUSIVE = new Set(['clear', 'time_over', 'warp', 'shop', 'shop_enter', 'shop_exit_good', 'shop_exit_grim']); // jingles stop every other effect
 
 const state = { ctx: null, out: null, buffers: {}, ready: false, loading: null, muted: false, voices: new Map(), log: [], seq: 0 };
 

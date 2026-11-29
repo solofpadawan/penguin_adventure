@@ -9,6 +9,7 @@
 //   AudioEngine.unlock()        -> Promise  (also called automatically)
 //   AudioEngine.play()          // start (or resume) from the beginning
 //   AudioEngine.playPower() / stopPower(fadeSec=0.25)  yellow-heart music (same in every mode; no-op if the files are missing)
+//   AudioEngine.playShop('good'|'grim') / stopShop(fadeSec)  barter-room music (ROM 0x6B / 0x6E PSG capture, all modes)
 //   AudioEngine.setTrack('psg'|'fm'|'suno')
 //   AudioEngine.setMuted(boolean)
 //   AudioEngine.toggleMuted()
@@ -66,6 +67,10 @@
     powerSource: null,
     powerGain: null,
     powerPlaying: false,
+    shopBufs: { good: null, grim: null }, // ROM 0x6B / 0x6E barter-room music (PSG capture, same in every mode)
+    shopMeta: { good: null, grim: null },
+    shopSource: null,
+    shopGain: null,
     manifest: null,
     loopStart: 22.4,
     loopEnd: 71.9666666667,
@@ -279,7 +284,13 @@
       if (psg && Math.abs(psg.duration - state.loopEnd) < 0.05) state.loopEnd = psg.duration;
       state.loops.psg = psg ? { start: state.loopStart, end: state.loopEnd } : null;
       state.loops.fm = fm ? { start: fmI.loopStartSec != null ? fmI.loopStartSec : state.loopStart, end: Math.min(fmI.loopEndSec != null ? fmI.loopEndSec : state.loopEnd, fm.duration) } : null;
-      state.loops.suno = suno ? { start: su.loopStartSec, end: Math.min(su.loopEndSec, suno.duration) } : null;
+      // REALISTA / suno: Saulo's tracks are longer than the stage — play once, no loop.
+      if (suno) {
+        if (su.loop === false) state.loops.suno = { start: 0, end: suno.duration, once: true };
+        else state.loops.suno = { start: su.loopStartSec, end: Math.min(su.loopEndSec, suno.duration) };
+      } else {
+        state.loops.suno = null;
+      }
       // If the preferred track (default REALISTA / suno) is missing, fall through to FM then PSG.
       if (!state.buffers[state.track]) state.track = suno ? 'suno' : (fm ? 'fm' : (psg ? 'psg' : 'suno'));
       // Yellow-heart invincibility music (same track in every mode). Missing files are a no-op
@@ -303,6 +314,18 @@
         state.powerBuf = null;
         state.powerMeta = null;
       }
+      // Barter-room music (ROM 0x6B good / 0x6E grim). Optional: a missing file keeps the shop quiet.
+      const sh = man.shop || {};
+      await Promise.all(['good', 'grim'].map(async (k) => {
+        const meta = sh[k];
+        if (!meta) return;
+        try {
+          state.shopBufs[k] = await fetchBuffer(c, [meta.ogg && resolveUrl(base, meta.ogg), meta.mp3 && resolveUrl(base, meta.mp3)].filter(Boolean), 0);
+          state.shopMeta[k] = meta;
+        } catch (e) {
+          console.warn('[audio] shop music missing', k, e);
+        }
+      }));
       state.ready = true;
       emit('ready', api);
       return state;
@@ -322,6 +345,7 @@
 
   function wrapPos(pos, track) {
     const L = loopOf(track);
+    if (L.once) return Math.max(0, Math.min(pos, L.end || 0));
     const a = L.start, b = L.end;
     const body = b - a;
     if (body <= 0) return Math.max(0, pos);
@@ -360,10 +384,18 @@
     const t = at != null ? at : c.currentTime;
     const src = c.createBufferSource();
     src.buffer = buf;
-    src.loop = true;
     const L = loopOf(track);
-    src.loopStart = L.start;
-    src.loopEnd = Math.min(L.end, buf.duration);
+    const once = !!L.once;
+    src.loop = !once;
+    if (!once) {
+      src.loopStart = L.start;
+      src.loopEnd = Math.min(L.end, buf.duration);
+    }
+    // One-shot already finished (e.g. switched back to REALISTA after the track ended).
+    if (once && pos >= (L.end || buf.duration) - 1e-4) {
+      state.playing = false;
+      return;
+    }
     const g = c.createGain();
     if (fade > 0) {
       g.gain.setValueAtTime(0, t);
@@ -380,7 +412,10 @@
     state.startedAt = t;
     state.startOffset = offset;
     src.onended = function () {
-      if (state.source === src) state.source = null;
+      if (state.source === src) {
+        state.source = null;
+        if (once) state.playing = false;
+      }
     };
   }
 
@@ -391,7 +426,8 @@
     const pos = from != null ? from : 0;
     stopSource(t, 0);
     startSource(state.track, pos, t, 0);
-    state.playing = true;
+    // One-shot REALISTA: startSource may refuse a position past the end and leave no source.
+    state.playing = !!state.source;
     return unlock();
   }
 
@@ -490,6 +526,47 @@
     stopPowerSource(state.ctx.currentTime, sec);
   }
 
+  /** Barter-room music: intro once, then loops loopStartSec..loopEndSec (register-exact repeat in the ROM capture). */
+  function playShop(kind) {
+    const buf = state.shopBufs[kind];
+    if (!buf) return false;
+    const c = ctx();
+    unlock();
+    const t = c.currentTime;
+    stopShop(0.03);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const meta = state.shopMeta[kind] || {};
+    if (meta.loopEndSec) {
+      src.loop = true;
+      src.loopStart = meta.loopStartSec || 0;
+      src.loopEnd = Math.min(meta.loopEndSec, buf.duration);
+    }
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.85, t);
+    src.connect(g);
+    g.connect(state.muteGain);
+    src.start(t);
+    state.shopSource = src;
+    state.shopGain = g;
+    src.onended = () => { if (state.shopSource === src) { state.shopSource = null; state.shopGain = null; } };
+    return true;
+  }
+
+  function stopShop(fade) {
+    const src = state.shopSource, g = state.shopGain;
+    if (!src || !state.ctx) return;
+    const t = state.ctx.currentTime, sec = fade == null ? 0.1 : Math.max(0, fade);
+    try {
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(g.gain.value, t);
+      g.gain.linearRampToValueAtTime(0, t + sec);
+      src.stop(t + sec + 0.02);
+    } catch (e) { /* already stopped */ }
+    state.shopSource = null;
+    state.shopGain = null;
+  }
+
   function setMuted(m) {
     const muted = !!m;
     state.muted = muted;
@@ -506,7 +583,9 @@
 
   const api = {
     load, unlock, play, stop, seek, setTrack, setMuted,
-    playPower, stopPower,
+    playPower, stopPower, playShop, stopShop,
+    get shopReady() { return { good: !!state.shopBufs.good, grim: !!state.shopBufs.grim }; },
+    get shopPlaying() { return !!state.shopSource; },
     toggleMuted() { return setMuted(!state.muted); },
     toggleTrack() {
       const avail = TRACKS.filter(trackLoaded);

@@ -42,17 +42,14 @@
       "source": "work/incoming/stage1_music_saulo.mp3 (Suno, https://suno.com/song/5b9404c4-776b-4cc0-ac93-196685336644). Binary files are not mirrored to gh_export until Saulo approves.",
       "sampleRate": 44100,
       "channels": 2,
-      "totalSamples": 1982784,
-      "durationSec": 44.96108843537415,
-      "loopStartSec": 8.02249433106576,
-      "loopEndSec": 44.955283446712016,
-      "loopLenSec": 36.93278911564626,
-      "loopBeats": 80,
+      "totalSamples": 5035714,
+      "durationSec": 114.1885260770975,
       "tempoBpm": 129.2,
-      "crossfadeMs": 120,
       "lufs": -14.0,
       "truePeakDbtp": -1.5,
-      "default": true
+      "default": true,
+      "loop": false,
+      "note": "Plays once from the start to the end (Saulo: tracks are longer than the stage). No loop, no baked crossfade. ORIGINAL/REMASTER still loop."
     },
     "fm": {
       "ogg": "assets/audio/stage1_fm.ogg",
@@ -93,5 +90,31 @@
     "lufs": -14.07,
     "truePeakDbtp": -1.5,
     "usedIn": "all three music modes (psg / fm / suno) during the yellow-heart power"
+  },
+  "shop": {
+    "good": {
+      "title": "Fisher Shop",
+      "romId": "0x6B",
+      "ogg": "assets/audio/shop_good_psg.ogg",
+      "mp3": "assets/audio/shop_good_psg.mp3",
+      "durationSec": 42.8,
+      "capturedFrom": "shopcap/cap_music frames 2087-5940",
+      "note": "ROM PSG capture cut just past one loop; AudioEngine plays the intro once, then loops loopStartSec..loopEndSec",
+      "loopStartSec": 10.666667,
+      "loopEndSec": 42.666667,
+      "loopNote": "register-exact repeat found in the capture: frames 640..2559 == 2560..4479 (period 1920 frames)"
+    },
+    "grim": {
+      "title": "Angry Fisher Shop",
+      "romId": "0x6E",
+      "ogg": "assets/audio/shop_grim_psg.ogg",
+      "mp3": "assets/audio/shop_grim_psg.mp3",
+      "durationSec": 28.95,
+      "capturedFrom": "shopcap/cap_grim frames 4714-8566",
+      "note": "ROM PSG capture cut just past one loop; AudioEngine plays the intro once, then loops loopStartSec..loopEndSec",
+      "loopStartSec": 14.4,
+      "loopEndSec": 28.8,
+      "loopNote": "period 864 frames (99.4% register match)"
+    }
   }
 }
