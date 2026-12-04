@@ -23,37 +23,11 @@ Desktop.ini
 *.log
 npm-debug.log*
 
-# Original Konami PSG chip-music. Not redistributed.
-# Drop these into penguin_web/assets/audio/ locally; never commit them.
-stage1_psg.ogg
-stage1_psg.mp3
-stage1_psg_regs.bin
-*_psg.ogg
-*_psg.mp3
-*_psg_regs.bin
-
-# Saulo's Suno tracks (REALISTA BGM + yellow-heart invincibility). Not committed
-# until approved. The game hides the matching button / skips the overlay if they
-# are missing. They ARE included in the Saulo-PC deploy zip.
-# (Also listed in penguin_web/.gitignore.)
-stage1_suno.ogg
-stage1_suno.mp3
-yellow_invincible.ogg
-yellow_invincible.mp3
-
-# Original / source sculpture and music from work/incoming. The optimized
-# penguin_web/assets/models/winged_penguin_statue.glb is fine to commit.
+# Unoptimized source sculpture from work/incoming. The game uses
+# penguin_web/assets/models/winged_penguin_statue.glb instead.
 statue_saulo.glb
 statue_saulo_v2.glb
 statue_saulo.spz
-stage1_music_saulo.mp3
-yellow_invincible_saulo.mp3
-
-# Remaining REALISTA / Suno tracks (same policy as stage1_suno / yellow_invincible)
-shop_suno.ogg
-shop_suno.mp3
-stage_clear_suno.ogg
-stage_clear_suno.mp3
 
 # MSX ROM dumps — never commit the original Konami ROM or copies
 *.rom
