@@ -46,6 +46,19 @@ const resources = {
         climb: 'ESPAÇO para sair!',
         bell: 'DING! DING! DING!',
       },
+      title: {
+        push: 'PRESSIONE ESPAÇO',
+        pushTouch: 'TOQUE NA TELA',
+        splash: 'Tecle algo para começar',
+        map: { time: 'TEMPO', dist: 'DIST', stage: 'FASE', lives: 'VIDAS', start: 'PARTIDA', goal: 'CHEGADA' },
+        splashTouch: 'Toque para começar',
+        loading: 'CARREGANDO…',
+        copy: '©KONAMI 1986',
+      },
+      credits: {
+        title: 'CRÉDITOS',
+        forestPath: 'Fase 1 (Realista): "Forest Path" — Solar Beard (álbum 40 years of Penguin Adventure), usada com permissão',
+      },
     },
   },
   en: {
@@ -88,6 +101,19 @@ const resources = {
         climb: 'SPACE to climb out!',
         bell: 'DING! DING! DING!',
       },
+      title: {
+        push: 'PUSH SPACE KEY',
+        pushTouch: 'TOUCH THE SCREEN',
+        splash: 'Press any key to start',
+        map: { time: 'TIME', dist: 'DIST', stage: 'STAGE', lives: 'LIVES', start: 'START', goal: 'GOAL' },
+        splashTouch: 'Touch to start',
+        loading: 'LOADING…',
+        copy: '©KONAMI 1986',
+      },
+      credits: {
+        title: 'CREDITS',
+        forestPath: 'Stage 1 (Realistic): "Forest Path" — Solar Beard (album 40 years of Penguin Adventure), used with permission',
+      },
     },
   },
 };
@@ -113,4 +139,31 @@ i18next.init({
 export const t = (key, opts) => i18next.t(key, opts);
 export const lang = () => i18next.language;
 export const isEnglish = () => i18next.language === 'en';
+
+/** Fill static chrome that lives outside the shop (title prompt, overlay credit, etc.). */
+export function applyStaticUi() {
+  const map = {
+    'overlay-credit': 'credits.forestPath',
+    'title-push-text': 'title.push',
+    'title-copy': 'title.copy',
+  };
+  for (const [id, key] of Object.entries(map)) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = t(key);
+  }
+  const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+  const push = document.getElementById('title-push-text');
+  if (push) {
+    push.dataset.key = t('title.push');
+    push.dataset.touch = t('title.pushTouch');
+    if (coarse) push.textContent = push.dataset.touch;
+  }
+  document.querySelectorAll('#stagemap [data-k]').forEach((el) => { el.textContent = t('title.map.' + el.dataset.k); });
+  const sp = document.getElementById('splash-text');
+  if (sp) sp.textContent = t(coarse ? 'title.splashTouch' : 'title.splash');
+  const ld = document.getElementById('title-loading-text');
+  if (ld) ld.textContent = t('title.loading');
+}
+if (typeof document !== 'undefined' && document.getElementById('title-push-text')) applyStaticUi();
+
 export default i18next;

@@ -66,7 +66,13 @@ function loadTemplate() {
   return templatePromise;
 }
 
-const damp = (current, target, lambda, dt) => THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
+const damp = (current, target, lambda, dt) => {
+  const c = Number.isFinite(current) ? current : (Number.isFinite(target) ? target : 0);
+  const t = Number.isFinite(target) ? target : 0;
+  const d = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+  const k = Number.isFinite(lambda) ? lambda : 0;
+  return THREE.MathUtils.lerp(c, t, 1 - Math.exp(-k * d));
+};
 
 export class Penguin {
   constructor({ colorTheme = 'classic', bodyColor } = {}) {
@@ -102,6 +108,8 @@ export class Penguin {
     this.steerRoll = 0;
     this.steerYaw = 0;
     this.hopIndex = -1;
+    this.stillTime = 0;
+    this._holdLadder = false;
 
     this._addShadow();
     this.ready = loadTemplate()
@@ -296,7 +304,24 @@ export class Penguin {
    * `onGround` / `jumpY` describe the hop. All joint motion below is in the
    * model's own space (forward = +Z, left = +X).
    */
-  update(dt, { speed = 0, steer = 0, onGround = true, jumpY = 0, stumble = 0, stumbleTick = 0, stumbleDir = 1, fallen = false, celebrate = 0, happy = 0, knocked = -1, ride = false } = {}) {
+  /** Restore every rigged limb to the GLB rest pose (position, rotation, scale). Used when the WARP hug ends. */
+  resetHoldPose() {
+    if (!this.loaded) return;
+    const J = this.joints, R = this.rest;
+    for (const name of Object.keys(R)) {
+      const node = J[name], rest = R[name];
+      if (!node || !rest) continue;
+      if (rest.position) node.position.copy(rest.position);
+      if (rest.rotation) node.rotation.copy(rest.rotation);
+      if (rest.scale) node.scale.copy(rest.scale);
+    }
+    this.lean = 0;
+    this.squash = 0;
+    this.squashVel = 0;
+    this._holdLadder = false;
+  }
+
+  update(dt, { speed = 0, steer = 0, onGround = true, jumpY = 0, stumble = 0, stumbleTick = 0, stumbleDir = 1, fallen = false, celebrate = 0, happy = 0, knocked = -1, ride = false, still = false, holdLadder = false, holdBlend = 0 } = {}) {
     if (knocked >= 0) {
       this._updateKnocked(dt, knocked);
       return;
@@ -304,21 +329,28 @@ export class Penguin {
     this.knockLanded = false;
     this._setEyesClosed(false);
     this.pivot.rotation.x = 0;
-    const spd = Math.max(0, speed);
+    // A non-finite speed (or leftover lean/squash) would NaN BodyPivot and hide the torso, leaving only the feet.
+    if (!Number.isFinite(this.lean)) this.lean = 0;
+    if (!Number.isFinite(this.squash)) this.squash = 0;
+    if (!Number.isFinite(this.squashVel)) this.squashVel = 0;
+    if (!Number.isFinite(this.cycle)) this.cycle = 0;
+    if (!Number.isFinite(this.steerYaw)) this.steerYaw = 0;
+    if (!Number.isFinite(this.steerRoll)) this.steerRoll = 0;
+    const spd = Number.isFinite(speed) ? Math.max(0, speed) : 0;
     const vy = dt > 0 ? (jumpY - this.prevJumpY) / dt : 0;
     this.prevJumpY = jumpY;
 
     // takeoff / landing → squash & stretch impulses
-    if (this.wasOnGround && !onGround && !ride) {
+    if (this.wasOnGround && !onGround && !ride && !holdLadder) {
       this.squash = 0.16;
       this.squashVel = 0;
       this.flapTime = 0;
       this.airTime = 0;
-    } else if (!this.wasOnGround && onGround && !ride) {
+    } else if (!this.wasOnGround && onGround && !ride && !holdLadder) {
       this.squash = -0.22;
       this.squashVel = 0;
     }
-    this.wasOnGround = onGround || ride;
+    this.wasOnGround = onGround || ride || holdLadder;
     this.squashVel += (-180 * this.squash - 13 * this.squashVel) * dt;
     this.squash += this.squashVel * dt;
 
@@ -354,6 +386,22 @@ export class Penguin {
     const footR = J.Foot_R_Pivot;
     const tail = J.TailPivot;
 
+    // The run / jump cycles only write wing *rotation*. If a hug translated the pivots,
+    // that offset would leak into Stage 1. Always restore rest position+scale off the ladder.
+    if (!holdLadder) {
+      if (this._holdLadder) this.resetHoldPose();
+      this._holdLadder = false;
+      for (const key of ['Wing_L_Pivot', 'Wing_R_Pivot']) {
+        const n = J[key], r = R[key];
+        if (n && r) {
+          n.position.copy(r.position);
+          if (r.scale) n.scale.copy(r.scale);
+        }
+      }
+    } else {
+      this._holdLadder = true;
+    }
+
     let roll;
     let bob;
     let pitchTarget;
@@ -376,6 +424,51 @@ export class Penguin {
       roll = 0;
       bob = 0;
       pitchTarget = 0;
+    } else if (holdLadder) {
+      // ---------- hug the WARP ladder on the FAR side (into the tunnel, world −Z = model +Z) ----------
+      // Grab (holdBlend=0): flippers stay attached at the shoulders, at chest/shoulder
+      // height, reaching out to the wider WARP rails. Lift (holdBlend=1) raises that
+      // wrap onto the rails; both poses rotate around the rest pivot (no translation).
+      this.squash = 0;
+      this.squashVel = 0;
+      footL.position.set(R.Foot_L_Pivot.position.x * 0.45, R.Foot_L_Pivot.position.y, R.Foot_L_Pivot.position.z + 0.04);
+      footR.position.set(R.Foot_R_Pivot.position.x * 0.45, R.Foot_R_Pivot.position.y, R.Foot_R_Pivot.position.z + 0.04);
+      footL.rotation.set(0.1, 0.15, 0.12);
+      footR.rotation.set(0.1, -0.15, -0.12);
+      const u = THREE.MathUtils.clamp(holdBlend, 0, 1);
+      const lerp = THREE.MathUtils.lerp;
+      // Rotation only, so the paddles stay on the body. Wider rails sit near the silhouette edges.
+      const gdx = 0, gdy = 0, gdz = 0, grx = 0.70, gry = 1.10, grz = 1.40;
+      const ldx = 0, ldy = 0, ldz = 0, lrx = 0.7, lry = 1.35, lrz = 1.45;
+      wingL.position.copy(R.Wing_L_Pivot.position);
+      wingR.position.copy(R.Wing_R_Pivot.position);
+      wingL.position.x += lerp(gdx, ldx, u);
+      wingR.position.x -= lerp(gdx, ldx, u);
+      wingL.position.y += lerp(gdy, ldy, u);
+      wingR.position.y += lerp(gdy, ldy, u);
+      wingL.position.z += lerp(gdz, ldz, u);
+      wingR.position.z += lerp(gdz, ldz, u);
+      wingL.rotation.set(lerp(grx, lrx, u), lerp(gry, lry, u), lerp(grz, lrz, u));
+      wingR.rotation.set(lerp(grx, lrx, u), -lerp(gry, lry, u), -lerp(grz, lrz, u));
+      if (R.Wing_L_Pivot.scale) wingL.scale.copy(R.Wing_L_Pivot.scale);
+      if (R.Wing_R_Pivot.scale) wingR.scale.copy(R.Wing_R_Pivot.scale);
+      tail.rotation.set(-0.12, 0, 0);
+      roll = 0;
+      bob = 0;
+      pitchTarget = 0.08; // slight lean into the ladder (into the tunnel)
+      this.lean = 0.08;
+    } else if (still && onGround) {
+      // ---------- almost static (shop idle): planted pose, tiny slow breath / sway ----------
+      this.stillTime += dt;
+      const b = Math.sin(this.stillTime * 1.25); // ~5 s period
+      for (const [node, key] of [[footL, 'Foot_L_Pivot'], [footR, 'Foot_R_Pivot'], [wingL, 'Wing_L_Pivot'], [wingR, 'Wing_R_Pivot'], [tail, 'TailPivot']]) {
+        node.position.copy(R[key].position);
+        node.rotation.copy(R[key].rotation);
+      }
+      roll = b * 0.012;
+      bob = (0.5 + 0.5 * b) * 0.007;
+      pitchTarget = 0.02 + b * 0.008;
+      tail.rotation.set(R.TailPivot.rotation.x, R.TailPivot.rotation.y + b * 0.04, R.TailPivot.rotation.z);
     } else if (onGround) {
       // ---------- walking / running ----------
       this.cycle += dt * WADDLE_RATE;

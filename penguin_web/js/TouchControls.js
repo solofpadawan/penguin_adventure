@@ -107,13 +107,10 @@ export function installTouchControls(input) {
     layout();
   }
 
-  let txt0 = null;
+  // Title prompt: PUSH SPACE KEY on keyboards, TOUCH THE SCREEN with the on-screen pad (strings come from i18n.js)
   function textFor(v) {
-    const o = document.getElementById('loader-prompt');
-    if (o) {
-      if (!txt0) txt0 = o.textContent;
-      o.textContent = v ? '▶ Toque para começar' : txt0;
-    }
+    const o = document.getElementById('title-push-text');
+    if (o && o.dataset.touch) o.textContent = v ? o.dataset.touch : o.dataset.key;
   }
 
   function place(id, cx, cy, d) {
@@ -276,7 +273,7 @@ export function installTouchControls(input) {
   function closePanel() { const b = document.getElementById('bar'); if (b) b.classList.remove('tcopen'); }
 
   function gesture() {
-    try { if (window.PA_LOADER && !window.PA_LOADER.started && window.PA_LOADER.startNow) window.PA_LOADER.startNow('touch'); } catch (e) { /* ignore */ }
+    try { if (window.PA_LOADER && !window.PA_LOADER.started && !window.PA_LOADER._pending && window.PA_LOADER.startNow) window.PA_LOADER.startNow('touch'); } catch (e) { /* ignore */ }
     try { if (window.AudioEngine && window.AudioEngine.unlock) window.AudioEngine.unlock(); } catch (e) { /* ignore */ }
   }
 

@@ -1,120 +1,215 @@
 {
-  "version": 1,
-  "sampleRate": 44100,
-  "frameRate": 60,
-  "samplesPerFrame": 735,
-  "stage1": {
-    "title": "Forest",
-    "introFrames": 1344,
-    "loopFrames": 2974,
-    "totalFrames": 4318,
-    "totalSamples": 3173730,
-    "loopStartSec": 22.4,
-    "loopEndSec": 71.96666666666667,
-    "durationSec": 71.96666666666667,
-    "tempoBpm": 128.57142857142858,
-    "psg": {
-      "ogg": "assets/audio/stage1_psg.ogg",
-      "mp3": "assets/audio/stage1_psg.mp3"
-    },
-    "regs": "assets/audio/stage1_psg_regs.bin",
-    "channels": {
-      "A": "lead",
-      "B": "bass",
-      "C": "harmony + noise percussion"
-    },
-    "extraction": {
-      "machine": "openMSX 20, C-BIOS_MSX1_JP (NTSC)",
-      "rom": "Penguin Adventure - Yumetairiku Adventure - Konami (1986) [RC-743]",
-      "method": "per-frame AY-3-8910 register snapshot during Stage 1 gameplay (s1_mode4 -> mode 5), SFX suppressed",
-      "captureStartFrame": 411,
-      "loopJumpFrames": [
-        1755,
-        4729
-      ],
-      "loopPointer": "chA sequence 9D9A -> 9D2F"
-    },
-    "suno": {
-      "ogg": "assets/audio/stage1_suno.ogg",
-      "mp3": "assets/audio/stage1_suno.mp3",
-      "title": "Run With Me",
-      "artist": "Saulofp.AI",
-      "source": "work/incoming/stage1_music_saulo.mp3 (Suno, https://suno.com/song/5b9404c4-776b-4cc0-ac93-196685336644). Binary files are not mirrored to gh_export until Saulo approves.",
-      "sampleRate": 44100,
-      "channels": 2,
-      "totalSamples": 5035714,
-      "durationSec": 114.1885260770975,
-      "tempoBpm": 129.2,
-      "lufs": -14.0,
-      "truePeakDbtp": -1.5,
-      "default": true,
-      "loop": false,
-      "note": "Plays once from the start to the end (Saulo: tracks are longer than the stage). No loop, no baked crossfade. ORIGINAL/REMASTER still loop."
-    },
-    "fm": {
-      "ogg": "assets/audio/stage1_fm.ogg",
-      "mp3": "assets/audio/stage1_fm.mp3",
-      "source": "Mega Drive FM remaster: YM2612 (Nuked-OPN2) + SN76489, built from the in-game Forest note data (see work/audio/ym2612/); synth lead (alg 5) on FM1/2/6; loop = in-game loop, rendered as the steady-state pass so the jump is continuous",
-      "totalSamples": 3173730,
-      "loopStartSec": 22.4,
-      "loopEndSec": 71.96666666666667,
-      "introFrames": 1344,
-      "loopFrames": 2974,
-      "tempoBpm": 128.57142857142858,
-      "lufs": -14.4,
-      "voices": {
-        "FM1": "synth lead (alg 5, detuned carriers)",
-        "FM2": "echo (same synth, dotted 8th, R)",
-        "FM3": "slap bass",
-        "FM4": "channel-C glide line (glass)",
-        "FM5": "snare/tom body",
-        "FM6": "detuned lead double (same synth, +7 cents, L)",
-        "PSG": "noise hi-hat + snare"
-      }
-    }
+ "version": 1,
+ "sampleRate": 44100,
+ "frameRate": 60,
+ "samplesPerFrame": 735,
+ "stage1": {
+  "title": "Forest",
+  "introFrames": 1344,
+  "loopFrames": 2974,
+  "totalFrames": 4318,
+  "totalSamples": 3173730,
+  "loopStartSec": 22.4,
+  "loopEndSec": 71.96666666666667,
+  "durationSec": 71.96666666666667,
+  "tempoBpm": 128.57142857142858,
+  "psg": {
+   "ogg": "assets/audio/stage1_psg.ogg",
+   "mp3": "assets/audio/stage1_psg.mp3"
   },
-  "yellowInvincible": {
-    "title": "Level Up Now",
-    "artist": "Saulofp.AI",
-    "source": "work/incoming/yellow_invincible_saulo.mp3 (Suno, https://suno.com/song/a0414485-2c85-49bc-9958-39bef21efeba). Binary files are not mirrored to gh_export until Saulo approves.",
-    "ogg": "assets/audio/yellow_invincible.ogg",
-    "mp3": "assets/audio/yellow_invincible.mp3",
-    "sampleRate": 44100,
-    "channels": 2,
-    "totalSamples": 988597,
-    "durationSec": 22.417165532879817,
-    "loopStartSec": 7.221360544217687,
-    "loopEndSec": 22.411360544217686,
-    "loopLenSec": 15.19,
-    "crossfadeMs": 120,
-    "lufs": -14.07,
-    "truePeakDbtp": -1.5,
-    "usedIn": "all three music modes (psg / fm / suno) during the yellow-heart power"
+  "regs": "assets/audio/stage1_psg_regs.bin",
+  "channels": {
+   "A": "lead",
+   "B": "bass",
+   "C": "harmony + noise percussion"
   },
-  "shop": {
-    "good": {
-      "title": "Fisher Shop",
-      "romId": "0x6B",
-      "ogg": "assets/audio/shop_good_psg.ogg",
-      "mp3": "assets/audio/shop_good_psg.mp3",
-      "durationSec": 42.8,
-      "capturedFrom": "shopcap/cap_music frames 2087-5940",
-      "note": "ROM PSG capture cut just past one loop; AudioEngine plays the intro once, then loops loopStartSec..loopEndSec",
-      "loopStartSec": 10.666667,
-      "loopEndSec": 42.666667,
-      "loopNote": "register-exact repeat found in the capture: frames 640..2559 == 2560..4479 (period 1920 frames)"
-    },
-    "grim": {
-      "title": "Angry Fisher Shop",
-      "romId": "0x6E",
-      "ogg": "assets/audio/shop_grim_psg.ogg",
-      "mp3": "assets/audio/shop_grim_psg.mp3",
-      "durationSec": 28.95,
-      "capturedFrom": "shopcap/cap_grim frames 4714-8566",
-      "note": "ROM PSG capture cut just past one loop; AudioEngine plays the intro once, then loops loopStartSec..loopEndSec",
-      "loopStartSec": 14.4,
-      "loopEndSec": 28.8,
-      "loopNote": "period 864 frames (99.4% register match)"
-    }
+  "extraction": {
+   "machine": "openMSX 20, C-BIOS_MSX1_JP (NTSC)",
+   "rom": "Penguin Adventure - Yumetairiku Adventure - Konami (1986) [RC-743]",
+   "method": "per-frame AY-3-8910 register snapshot during Stage 1 gameplay (s1_mode4 -> mode 5), SFX suppressed",
+   "captureStartFrame": 411,
+   "loopJumpFrames": [
+    1755,
+    4729
+   ],
+   "loopPointer": "chA sequence 9D9A -> 9D2F"
+  },
+  "suno": {
+   "ogg": "assets/audio/stage1_suno.ogg",
+   "mp3": "assets/audio/stage1_suno.mp3",
+   "title": "Forest Path",
+   "artist": "Solar Beard",
+   "album": "40 years of Penguin Adventure",
+   "comment": "por Carlinhos Nogueira",
+   "date": "2026",
+   "source": "work/incoming/saulo_stage1_forest_path_cut.mp3 (Saulo: same Solar Beard track, shorter cut). Binary files are not mirrored to gh_export.",
+   "sampleRate": 44100,
+   "channels": 2,
+   "totalSamples": 6642082,
+   "durationSec": 150.61410430839,
+   "lufs": -14.0,
+   "truePeakDbtp": -2.22,
+   "default": true,
+   "loop": false,
+   "note": "Plays once from the start to the end (Saulo: shorter cut of Forest Path; tracks are longer than the stage). No loop, no baked crossfade. ORIGINAL/REMASTER still loop."
+  },
+  "fm": {
+   "ogg": "assets/audio/stage1_fm.ogg",
+   "mp3": "assets/audio/stage1_fm.mp3",
+   "source": "Mega Drive FM remaster: YM2612 (Nuked-OPN2) + SN76489, built from the in-game Forest note data (see work/audio/ym2612/); synth lead (alg 5) on FM1/2/6; loop = in-game loop, rendered as the steady-state pass so the jump is continuous",
+   "totalSamples": 3173730,
+   "loopStartSec": 22.4,
+   "loopEndSec": 71.96666666666667,
+   "introFrames": 1344,
+   "loopFrames": 2974,
+   "tempoBpm": 128.57142857142858,
+   "lufs": -14.4,
+   "voices": {
+    "FM1": "synth lead (alg 5, detuned carriers)",
+    "FM2": "echo (same synth, dotted 8th, R)",
+    "FM3": "slap bass",
+    "FM4": "channel-C glide line (glass)",
+    "FM5": "snare/tom body",
+    "FM6": "detuned lead double (same synth, +7 cents, L)",
+    "PSG": "noise hi-hat + snare"
+   }
   }
+ },
+ "yellowInvincible": {
+  "title": "Level Up Now",
+  "artist": "Saulofp.AI",
+  "source": "work/incoming/yellow_invincible_saulo.mp3 (Suno, https://suno.com/song/a0414485-2c85-49bc-9958-39bef21efeba). Binary files are not mirrored to gh_export until Saulo approves.",
+  "ogg": "assets/audio/yellow_invincible.ogg",
+  "mp3": "assets/audio/yellow_invincible.mp3",
+  "sampleRate": 44100,
+  "channels": 2,
+  "totalSamples": 988597,
+  "durationSec": 22.417165532879817,
+  "loopStartSec": 7.221360544217687,
+  "loopEndSec": 22.411360544217686,
+  "loopLenSec": 15.19,
+  "crossfadeMs": 120,
+  "lufs": -14.07,
+  "truePeakDbtp": -1.5,
+  "usedIn": "all three music modes (psg / fm / suno) during the yellow-heart power"
+ },
+ "shop": {
+  "good": {
+   "title": "Fisher Shop",
+   "romId": "0x6B",
+   "ogg": "assets/audio/shop_good_psg.ogg",
+   "mp3": "assets/audio/shop_good_psg.mp3",
+   "durationSec": 42.8,
+   "capturedFrom": "shopcap/cap_music frames 2087-5940",
+   "note": "ROM PSG capture cut just past one loop; AudioEngine plays the intro once, then loops loopStartSec..loopEndSec",
+   "loopStartSec": 10.666667,
+   "loopEndSec": 42.666667,
+   "loopNote": "register-exact repeat found in the capture: frames 640..2559 == 2560..4479 (period 1920 frames)"
+  },
+  "grim": {
+   "title": "Angry Fisher Shop",
+   "romId": "0x6E",
+   "ogg": "assets/audio/shop_grim_psg.ogg",
+   "mp3": "assets/audio/shop_grim_psg.mp3",
+   "durationSec": 28.95,
+   "capturedFrom": "shopcap/cap_grim frames 4714-8566",
+   "note": "ROM PSG capture cut just past one loop; AudioEngine plays the intro once, then loops loopStartSec..loopEndSec",
+   "loopStartSec": 14.4,
+   "loopEndSec": 28.8,
+   "loopNote": "period 864 frames (99.4% register match)"
+  },
+  "suno": {
+   "title": "Deep Space Exploration",
+   "artist": "Saulofp.AI",
+   "source": "work/incoming/saulo_shop_stage1.mp3 (Suno, https://suno.com/song/c10e7e48-e966-4d2b-a96d-ec76ca5124fa). Binary files are not mirrored to gh_export.",
+   "ogg": "assets/audio/shop_suno.ogg",
+   "mp3": "assets/audio/shop_suno.mp3",
+   "sampleRate": 44100,
+   "channels": 2,
+   "totalSamples": 5491071,
+   "durationSec": 124.51408163265306,
+   "lufs": -14.0,
+   "truePeakDbtp": -1.5,
+   "loop": false,
+   "note": "REALISTA mode, one-shot, used for both the good (room 3) and grim (room 4) Stage 1 shops. ORIGINAL/REMASTER keep the PSG captures (0x6B / 0x6E) with their loops. If the files are missing, REALISTA falls back to the PSG shop track."
+  }
+ },
+ "stageClear": {
+  "suno": {
+   "title": "Button Press",
+   "artist": "Saulofp.AI",
+   "source": "work/incoming/saulo_stage_clear.mp3 (Suno, https://suno.com/song/4b4fed7f-5a6f-44e3-b539-e65b74c6ebd6). Binary files are not mirrored to gh_export.",
+   "ogg": "assets/audio/stage_clear_suno.ogg",
+   "mp3": "assets/audio/stage_clear_suno.mp3",
+   "sampleRate": 44100,
+   "channels": 2,
+   "totalSamples": 335513,
+   "durationSec": 7.608004535147392,
+   "lufs": -14.0,
+   "truePeakDbtp": -1.5,
+   "loop": false,
+   "note": "REALISTA only, one-shot when Penta reaches the goal. Stops the stage BGM. ORIGINAL/REMASTER keep the MSX sfx('clear') fanfare (0x86+0xB0). If the files are missing, the MSX fanfare is used in every mode."
+  }
+ },
+ "title": {
+  "title": "Title Screen",
+  "ogg": "assets/audio/title_psg.ogg",
+  "mp3": "assets/audio/title_psg.mp3",
+  "durationSec": 8.983,
+  "loop": false,
+  "capturedFrom": "work/titlecap/title.regs frames 405-943 (cold boot, openMSX C-BIOS MSX1 JP, PSG A+B+C)",
+  "note": "ORIGINAL/REALISTA: one-shot PSG, as on the MSX, loudness ~-16.5 LUFS. REMASTER: Solar Beard «Tears of Longing and Bravery», looping, loudness matched to stage1_fm (~-14.4 LUFS).",
+  "lufs": -16.5,
+  "fm": {
+   "title": "Tears of Longing and Bravery",
+   "artist": "Solar Beard",
+   "album": "40 years of Penguin Adventure",
+   "comment": "por Carlinhos Nogueira",
+   "date": "2026",
+   "ogg": "assets/audio/title_fm.ogg",
+   "mp3": "assets/audio/title_fm.mp3",
+   "source": "work/refs/title_remaster.mp3 (Saulo). Encoded like stage1_fm (44.1 kHz stereo, Vorbis/MP3 192k) and loudness-matched to the other remaster tracks.",
+   "sampleRate": 44100,
+   "channels": 2,
+   "durationSec": 199.68,
+   "loop": true,
+   "loopStartSec": 0,
+   "loopEndSec": 199.68,
+   "lufs": -14.4,
+   "truePeakDbtp": -1.7,
+   "note": "REMASTER title screen only. Loops for the duration of the start screen (other remaster tracks also loop). ORIGINAL and REALISTA keep the MSX PSG one-shot."
+  }
+ },
+ "startJingle": {
+  "title": "Level select jingle",
+  "ogg": "assets/audio/start_jingle_psg.ogg",
+  "mp3": "assets/audio/start_jingle_psg.mp3",
+  "durationSec": 0.983,
+  "loop": false,
+  "capturedFrom": "work/titlecap/lv/lv.regs frames 826-884 (openMSX C-BIOS MSX1 JP, SPACE at the title then at LEVEL SELECT / LEVEL 1)"
+ },
+ "mapTune": {
+  "title": "Stage map tune",
+  "ogg": "assets/audio/map_tune_psg.ogg",
+  "mp3": "assets/audio/map_tune_psg.mp3",
+  "durationSec": 6.5,
+  "loop": false,
+  "capturedFrom": "work/titlecap/lv/lv.regs frames 916-1305 (openMSX C-BIOS MSX1 JP, SPACE at the title then at LEVEL SELECT / LEVEL 1)"
+ },
+ "warpCave": {
+  "title": "Warp Cave",
+  "romId": null,
+  "ogg": "assets/audio/warp_cave_psg.ogg",
+  "mp3": "assets/audio/warp_cave_psg.mp3",
+  "durationSec": 11.401,
+  "lufs": -16.7,
+  "truePeakDbtp": -1.5,
+  "loop": false,
+  "sampleRate": 44100,
+  "channels": 1,
+  "totalSamples": 502784,
+  "source": "VGMRips pack 'Penguin Adventure (MSX)', track 18 'Warp Cave' (18 Warp Cave.vgz, sha1 e8bfb53a8784716dcc84b49b81cd1816d4847476, ripped by Sonic of 8!). Rendered through the same AY-3-8910 model as title_psg (work/sfx/extract_sfx.py), loudness-matched to title_psg (~-16.5 LUFS).",
+  "composers": "Yoshinori Sasaki, Kenichi Matsubara",
+  "note": "One-shot, no loop (VGM loop_samples=0). Used in ORIGINAL, REMASTER and REALISTA — there is no remastered or REALISTA replacement. Starts when the ice cave appears (after the road sink) and stops when leaving the room; Stage 1 BGM then resumes."
+ }
 }

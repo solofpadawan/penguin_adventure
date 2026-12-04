@@ -50,7 +50,9 @@ const HEART_X_HALF = 92; // penguin clamp 0x14..0xCC
 
 // World width of the MSX-proportional heart at scale 1 (1.223 m at HEART_SCALE 0.50).
 const HEART_TARGET_WIDTH = 2.446;
-export const HEART_HIT_TOL = 0.08;
+// Extra slack around the AABBs. 0 = pickup only on visible mesh overlap (was 0.08, which
+// plus an inflated Penta box let a jump collect the heart without touching it).
+export const HEART_HIT_TOL = 0;
 /** Half-extents of the balloon mesh at HEART_SCALE, filled when the geometry is built. */
 export const HEART_HALF = { x: 0.61, y: 0.59, z: 0.45 };
 

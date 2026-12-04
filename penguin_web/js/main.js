@@ -15,6 +15,7 @@ import { Cinematic } from './Cinematic.js';
 import { loader } from './Loader.js';
 import { SfxEngine } from './SfxEngine.js';
 import { ShopGrotto, PENTA_SPOT, LADDER_SPOT, END_SPOT } from './ShopGrotto.js';
+import { WarpCave, LADDER_Z, LADDER_HOLD } from './WarpCave.js';
 import { buildItem, animateItem, ITEM_IDS } from './ShopItems.js';
 import { t as tr } from './i18n.js';
 
@@ -204,8 +205,15 @@ function measurePentaBox() {
   root.quaternion.identity();
   root.updateWorldMatrix(true, true);
   const box = new THREE.Box3();
+  // Body only: the hidden flight-cloud meshes stay under root and were inflating the
+  // heart pickup box (hw 1.30 / hd 0.83) so a jump collected the heart without touching it.
   root.traverse((o) => {
     if (!o.isMesh || o === penguin.parts.shadow) return;
+    let n = o;
+    while (n) {
+      if (n === flightCloud.group || n.visible === false) return;
+      n = n.parent;
+    }
     box.expandByObject(o);
   });
   root.position.copy(pos);
@@ -332,6 +340,8 @@ function newGame() {
     roomT: 0,
     roomObj: null,
     shop: null, // barter room state (ROM rooms 3/4), see openShop()
+    warp: null, // WARP ice-cave room state (ROM room 2), see openWarp()
+    warpOut: 0, // fade-in ticks after leaving the WARP cave
     items: { shoes: false, propeller: false, gun: false, bell: false, feather: false }, // ROM E160/E161/E162/E166/E16F — kept until a new game
     prop: null, // propeller-hat jump state (ROM 02:9809)
     bullet: null, // gun shot (ROM E500, one at a time)
@@ -368,7 +378,10 @@ function bgm(action) {
   if (!AE || !AE.ready) return;
   try {
     if (action === 'restart') AE.play(0);
-    else if (action === 'stop') AE.stop();
+    else if (action === 'resume') {
+      if (typeof AE.resume === 'function') AE.resume();
+      else AE.play(0);
+    } else if (action === 'stop') AE.stop();
   } catch (e) {
     console.warn('[bgm]', e);
   }
@@ -376,10 +389,10 @@ function bgm(action) {
 
 // ------------------------------------------------------------------ SFX (original MSX PSG effects, js/SfxEngine.js)
 /** Play an effect — never during the loading gate / shader warm-up. */
-function sfx(name) {
+function sfx(name, opts) {
   if (gated || warming) return;
   try {
-    SfxEngine.play(name);
+    SfxEngine.play(name, opts);
   } catch (e) {
     console.warn('[sfx]', e);
   }
@@ -407,7 +420,7 @@ function resetGame({ silent = false, music = !silent } = {}) {
     showStageTag();
   }
   SfxEngine.stopAll();
-  if (AE && AE.ready) { try { AE.stopPower(0.08); AE.stopShop(0.05); } catch (e) { /* no overlay */ } }
+  if (AE && AE.ready) { try { AE.stopPower(0.08); AE.stopShop(0.05); AE.stopWarp(0.05); AE.stopClear(0.05); } catch (e) { /* no overlay */ } }
   exitShopView();
   onItemsChanged();
   if (music && !gated) bgm('restart');
@@ -432,6 +445,12 @@ function showOverlay(title, rows, bad = false) {
   el.overlayRows.innerHTML = rows
     .map(([k, v, cls]) => `<div class="row ${cls || ''}"><span>${k}</span><span>${v}</span></div>`)
     .join('');
+  const credit = document.getElementById('overlay-credit');
+  if (credit) {
+    // Forest Path (Solar Beard) credit: shown on the stage-clear card, never on TIME OVER, never on the title
+    credit.textContent = bad ? '' : tr('credits.forestPath');
+    credit.hidden = !!bad || !credit.textContent;
+  }
   el.overlay.classList.remove('hidden');
 }
 
@@ -503,12 +522,197 @@ function enterRoom(obj) {
     openShop(obj, room === 4 ? 'grim' : 'good');
     return;
   }
+  openWarp(obj);
+}
+
+// ------------------------------------------------------------------ WARP ice cave (ROM room E0A2 = 2, modes E000 = 10/11)
+// Timeline from the openMSX trace work/rA.log (frames @60 Hz; DIST 237 crevasse → back on the road at DIST 280):
+//   3018 hit: M=10, E203=0x12 (Penta sinks, 68 ticks) · 3086 E203=0x11 (black) · 3114 Y starts the drop (t=96) ·
+//   Fall jingle ROM 02:8618 `ld a,01fh / call 0413ah` (0x1F, 29 frames, period 64→92) plays only during the fall;
+//   the fall lasts exactly as long as that jingle (30 ticks including the 20 ms release) · then the run starts
+//   with VGMRips #18 Warp Cave (MSX: 0x20 + sub_9493h at land, 02:8630; we keep Warp Cave as the tunnel run theme).
+//   Penta runs down the tunnel while a private DIST counter goes 150 → 0 (450 ticks, 3 ticks/unit), TIME frozen ·
+//   3615 M=11, E203=0x1B: yellow ladder is lowered, Penta climbs it (3616–3936, 321 ticks) · 3938 back on the road at
+//   DIST 280 of STAGE 6 (theme/curves of stage 6, speed 23, TIME kept). The remake has only stage 1: see exitWarp().
+const WARP_T = { sink: 68, drop: 96, land: 126, runEnd: 576, ladderIn: 0, ladderOut: 154, walk: 150, grab: 154, rise: 175, top: 312, end: 321, runSpeed: 80, riseH: 7.2 }; // ladder anim follows warp_ladder.wav / MSX 0x89: descent high frames 0–153, ascent high 175–311 (tóin/hold 154–174). end 321 = 320-frame E203=27 + exit.
+const WARP_STAGE6 = false; // stage 6 does not exist in the remake yet: the warp returns to the crevasse (stage 1) with a notice
+let warpLabel = null;
+
+function openWarp(obj) {
   G.action = 'room';
   G.roomT = 0;
   G.roomObj = obj;
   if (G.yellowT > 0) endYellow({ restoreBgm: false }); // the room has its own music
-  sfx('warp'); // ROM 0xC5 warp jingle
-  toast('WARP · CAVERNA DE GELO (em breve)', 2000);
+  bgm('stop');
+  // shop_enter.wav is 0x92 intro (0–0.77 s) + gap + baked 0x1F landing (1.60–2.08 s).
+  // The cave fall uses warp_fall (0x1F) at the visible drop; cut the intro before the baked sweep so it cannot double.
+  sfx('shop_enter', { maxSec: 0.80 });
+  G.warp = { phase: 'sink', t: 0, inside: false, entryX: G.x, entryS: G.s, py: 4.3, pz: 0, speed: 0, walking: false, still: false, ladder: 0, climb: 0, fallSfx: false };
+  input.clearPresses();
+}
+
+function enterWarpView() {
+  const W = G.warp;
+  W.inside = true;
+  // Warp Cave (#18) starts at land / the run, after the 0x1F fall jingle — not here (this is the black screen).
+  warpCave.buildEnv(grotto);
+  warpCave.attachPenta(penguin.root);
+  penguin.root.rotation.set(0, 0, 0);
+  penguin.root.position.set(0, 0, 0);
+  flightCloud.hide();
+  document.body.classList.add('in-shop');
+  if (!warpLabel) {
+    warpLabel = document.createElement('div');
+    warpLabel.id = 'warp-label';
+    warpLabel.style.cssText = 'position:fixed;left:50%;top:78px;transform:translateX(-50%);z-index:30;font:bold 20px "Courier New",monospace;letter-spacing:.18em;color:#fff;text-shadow:2px 2px 0 #000;pointer-events:none;display:none';
+    warpLabel.textContent = '-WARP-';
+    document.body.appendChild(warpLabel);
+  }
+  onResize();
+}
+
+function exitWarp() {
+  const W = G.warp;
+  hideWarpView();
+  // MSX: back on the road, E203=0, speed 23, TIME as it was (frozen in the room), fish/hearts in flight cleared.
+  G.x = G.prevX = W.entryX;
+  G.s = G.prevS = W.entryS;
+  G.speedVal = SP.start;
+  G.upCount = G.downCount = 0;
+  for (const f of [...objects.fish]) objects.removeFish(f);
+  for (const c of [...objects.capsules]) objects.removeCapsule(c);
+  G.y = G.prevY = 0;
+  G.action = 'run';
+  G.warp = null;
+  G.warpOut = 16;
+  // The ROM lands on stage 6 (header 0D:ACBA: TIME 200, DIST 600, theme 2) at DIST 280. Stage 6 is not built yet, so
+  // WARP_STAGE6 is false: Penta is put back where he fell in (same DIST on stage 1), with a notice, and can warp again.
+  toast(WARP_STAGE6 ? 'WARP → FASE 6' : 'WARP → FASE 6 · DIST 280 (fase ainda não existe) — de volta à Fase 1', 3200);
+  if (AE && AE.ready) { try { AE.stopWarp(0.12); } catch (e) { /* no warp music */ } }
+  bgm('resume');
+}
+
+function hideWarpView() {
+  if (penguin.root.parent !== scene) scene.add(penguin.root);
+  penguin.root.rotation.set(0, 0, 0);
+  penguin.root.position.z = 0;
+  penguin.root.scale.setScalar(1.22);
+  if (penguin.resetHoldPose) penguin.resetHoldPose();
+  document.body.classList.remove('in-shop');
+  if (warpLabel) warpLabel.style.display = 'none';
+  if (shopEl.fade) shopEl.fade.style.opacity = '0';
+}
+
+/** One logic tick inside the WARP room (action 'room'). TIME is frozen by the caller. */
+function warpTick() {
+  const W = G.warp;
+  W.t += 1;
+  const t = W.t;
+  const r = t - WARP_T.runEnd;
+  W.walking = false;
+  W.still = false;
+  if (t <= WARP_T.sink) {
+    W.phase = 'sink';
+    G.y = THREE.MathUtils.lerp(G.y, -1.9, 0.12); // ROM E203=0x12: Penta drops into the hole on the road
+    return;
+  }
+  if (!W.inside) enterWarpView();
+  if (t < WARP_T.land) {
+    W.phase = 'drop';
+    if (t === WARP_T.drop && !W.fallSfx) {
+      W.fallSfx = true;
+      try { SfxEngine.stop('shop_enter', { immediate: true }); } catch (e) { /* intro already ended */ }
+      sfx('warp_fall'); // ROM 0x1F, 29-frame descending sweep; fall lasts as long as this jingle
+    }
+    const u = Math.max(0, Math.min(1, (t - WARP_T.drop) / (WARP_T.land - WARP_T.drop))); // black first, then the 0x1F-length fall
+    W.py = SHOP_T.drop * (1 - u * u);
+    return;
+  }
+  if (t === WARP_T.land) {
+    W.py = 0;
+    if (AE && AE.ready) { try { AE.playWarp(); } catch (e) { console.warn('[warp bgm]', e); } }
+  }
+  // Last run tick is runEnd-1, so t===runEnd (r=0) is the first ladder tick: 450 frames after land, like the MSX.
+  if (t < WARP_T.runEnd) {
+    W.phase = 'run';
+    const k = t - WARP_T.land;
+    W.walking = true;
+    W.speed = WARP_T.runSpeed; // MSX: E4C0=2 from the first run tick (rA.log / 02:85F1), 150 DIST in 450 ticks
+    W.dist = Math.max(0, Math.ceil(150 - k / 3));
+    return;
+  }
+  W.speed = WARP_T.runSpeed * Math.max(0, 1 - r / 40);
+  // The run coasts to a stop; Penta does not walk to the ladder. It descends next to him.
+  W.walking = r < 40;
+  W.still = r >= 40 && r < WARP_T.grab;
+  W.ladder = THREE.MathUtils.clamp((r - WARP_T.ladderIn) / (WARP_T.ladderOut - WARP_T.ladderIn), 0, 1);
+  W.rise = 0;
+  W.phase = 'ladder';
+  W.pz = 0; // stay where the run ended; the ladder uses his x and the far-side Z
+  // ROM 02:86BA: ld a,089h / call 0413ah once when E203 is set to 0x1B (ladder descent starts).
+  // 0x89 is a looping high-pitched jingle (~2330 Hz, 316 frames) that covers descent and ascent; it is not retriggered on the lift.
+  if (r === WARP_T.ladderIn) {
+    if (AE && AE.ready) { try { AE.stopWarp(0.08); } catch (e) { /* warp BGM yields to 0x89, as on the MSX */ } }
+    sfx('warp_ladder');
+  }
+  // MSX: no second call 0413ah at grab (03:A800 only starts the 16-tick hold). The short "tóin" is
+  // the 0x8A (ch B) mid-phrase of the same 0x89 jingle, data at bank15:B2DA, starting at frame 154
+  // of 0x89 — the end of the first high-tone phrase (22×7) / descent. Extracted as warp_grab.wav
+  // (21 frames, ~0.39 s) and played once at grab (r=154). warp_grab is not exclusive, so 0x89 keeps looping.
+  if (r === WARP_T.grab) sfx('warp_grab');
+  if (r >= WARP_T.grab) {
+    // MSX: Penta grabs the lowered ladder (holding pose), then the ladder rises and pulls him up.
+    W.phase = r >= WARP_T.top ? 'out' : (r >= WARP_T.rise ? 'rise' : 'grab');
+    W.rise = THREE.MathUtils.clamp((r - WARP_T.rise) / (WARP_T.top - WARP_T.rise), 0, 1);
+    // Y comes from being parented to the ladder (same delta, no drift) — do not also add W.py.
+    W.py = 0;
+  }
+  if (r >= WARP_T.end) exitWarp();
+}
+
+function warpFadeAlpha() {
+  const W = G.warp;
+  if (!W) return G.warpOut > 0 ? G.warpOut / 16 : 0;
+  const t = W.t;
+  if (t <= WARP_T.sink) return THREE.MathUtils.smoothstep(t, 36, WARP_T.sink - 2);
+  if (t < WARP_T.drop) return 1;
+  if (t < WARP_T.drop + 18) return 1 - (t - WARP_T.drop) / 18;
+  const r = t - WARP_T.runEnd;
+  if (r >= WARP_T.top - 4) return THREE.MathUtils.smoothstep(r, WARP_T.top - 4, WARP_T.end);
+  return 0;
+}
+
+function renderWarp(dt) {
+  const W = G.warp;
+  warpCave.update(dt, W.speed);
+  const pentaX = penguin.root.getWorldPosition(new THREE.Vector3()).x;
+  warpCave.setLadder(W.ladder, W.rise || 0, pentaX);
+  warpCave.setCamera(W.rise || 0);
+  const hanging = W.phase === 'grab' || W.phase === 'rise' || W.phase === 'out';
+  const air = W.phase === 'drop' || W.phase === 'rise' || W.phase === 'out';
+  if (hanging) {
+    // Parent to the ladder so Penta and the rails share the exact same Y every frame.
+    // The ladder is already at his x, so local x stays 0.
+    warpCave.holdPenta(penguin.root, LADDER_HOLD);
+  } else {
+    warpCave.releasePenta(penguin.root);
+    penguin.root.position.set(pentaX, 0, W.pz || 0);
+    penguin.root.rotation.set(0, 0, 0);
+  }
+  // The lift pose (holdBlend=1) is the raised rail wrap; the grab (0) keeps flippers lower and attached.
+  // Blend over the first part of the rise so the arms lift smoothly onto the rails.
+  const holdBlend = hanging ? THREE.MathUtils.smoothstep(W.rise || 0, 0, 0.35) : 0;
+  // MSX: Penta's speedVal is not used here; he stays on the top-speed run cycle (flippers in the aero pose) for the whole tunnel run.
+  // SP.min is speedVal 6 → ≈34.29 m/s (there is no SP.top; a typo here passed NaN and hid the body, leaving only the feet).
+  const runAnim = W.phase === 'run' || (W.phase === 'ladder' && W.walking);
+  penguin.update(dt, { speed: runAnim ? speedMps(SP.min) : 0, steer: 0, onGround: hanging ? true : !air, jumpY: hanging ? 0 : (W.py || 0), still: W.still || (!W.walking && !air && !hanging), holdLadder: hanging, holdBlend });
+  if (pentaHat) animateItem(pentaHat, performance.now() / 1000, { active: false });
+  if (warpLabel) {
+    // MSX HUD: «-WARP-» replaces DIST and blinks during the run
+    const on = W.phase === 'drop' || W.phase === 'run';
+    warpLabel.style.display = on && Math.floor(performance.now() / 500) % 2 === 0 ? 'block' : 'none';
+  }
+  warpCave.render(renderer);
 }
 
 // ------------------------------------------------------------------ barter shop (ROM rooms 3 = good, 4 = grim)
@@ -522,6 +726,7 @@ const SHOP_PRICES = { good: [19, 15, 10, 17, 23], grim: [38, 30, 20, 32, 46] }; 
 const SHOP_T = { sink: 60, land: 96, greet: 148, byeOut: 154, rise: 82, drop: 4.3 };
 const BELL_DIST = 260; // ROM 03:B8C4: the bell rings (0x31, three strokes) when the warp secret is armed at DIST 260
 const grotto = new ShopGrotto({ mobile: MOBILE_GFX });
+const warpCave = new WarpCave({ mobile: MOBILE_GFX });
 const shopEl = {
   ui: document.getElementById('shop-ui'),
   title: document.getElementById('shop-title'),
@@ -552,7 +757,7 @@ function openShop(obj, type) {
   G.roomObj = obj;
   if (G.yellowT > 0) endYellow({ restoreBgm: false }); // the room has its own music
   bgm('stop');
-  sfx('shop_enter'); // ROM 0x92 intro (+ 0x1F landing, 0x20 text) — one capture, same timing as the ROM
+  sfx('shop_enter'); // ROM 0x92 intro (+ 0x1F landing baked in the same capture, ROM timing). Played once at the road hole.
   const first = !G.items[ITEM_IDS[0]] ? 0 : shopNextFree(0, 1);
   G.shop = {
     type, obj, phase: 'sink', t: 0, inside: false, cursor: first, entryX: G.x, entryS: G.s,
@@ -764,6 +969,7 @@ function exitShopView() {
   document.body.classList.remove('in-shop');
   if (shopEl.ui) shopEl.ui.classList.add('hidden');
   if (shopEl.fade) shopEl.fade.style.opacity = '0';
+  if (warpLabel) warpLabel.style.display = 'none';
 }
 
 function shopFadeAlpha() {
@@ -801,6 +1007,7 @@ function renderShop(dt) {
     onGround: !airborne,
     jumpY: S.py,
     happy: S.happyT > 0 ? 1 : 0,
+    still: !S.walking && !airborne, // almost static while browsing; walk/climb/fall keep their motion
   });
   if (pentaHat) animateItem(pentaHat, performance.now() / 1000, { active: false });
   grotto.render(renderer);
@@ -868,7 +1075,6 @@ function catchFish(f) {
   sfx('fish'); // ROM 0x0C
   G.happyT = 40;
   objects.burst(new THREE.Vector3(G.x, G.y + PENTA_HEIGHT * 0.75, 0), 16);
-  toast('+10  PEIXE!', 700);
 }
 
 function updateFish() {
@@ -1229,6 +1435,7 @@ function logicTick() {
     return;
   }
 
+  if (G.warpOut > 0) G.warpOut -= 1;
   // TIME: −1 every 32 ticks (frozen inside rooms)
   if (G.action !== 'room') {
     G.timeTicks += 1;
@@ -1363,6 +1570,10 @@ function logicTick() {
       break;
     }
     case 'room': {
+      if (G.warp) {
+        warpTick();
+        break;
+      }
       if (G.shop) {
         shopTick(jumpPressed);
         break;
@@ -1371,6 +1582,10 @@ function logicTick() {
       G.y = THREE.MathUtils.lerp(G.y, -1.9, 0.2);
       if (G.roomT >= 110) {
         G.y = -0.95;
+        // Shop exit uses bgm('restart') (ROM 0x44). Warp does the same for looping
+        // ORIGINAL/REMASTER; REALISTA continues from where it stopped, or stays
+        // silent if the one-shot had already ended before entering the hole.
+        bgm('resume');
         climbOut();
       }
       break;
@@ -1411,7 +1626,13 @@ function logicTick() {
     G.clearStopS = objects.goalS + GOAL_PLATFORM.stopBias;
     G.clearScale = 1;
     bgm('stop');
-    sfx('clear'); // ROM 0x86 goal + 0xB0 fanfare
+    if (AE && AE.ready) { try { AE.stopPower(0.05); AE.stopShop(0.05); AE.stopWarp(0.05); } catch (e) { /* overlays */ } }
+    // REALISTA: Saulo's stage-clear jingle (one-shot). ORIGINAL/REMASTER (or a missing file) keep the MSX fanfare.
+    let clearJingle = false;
+    if (AE && AE.ready) {
+      try { clearJingle = !!AE.playClear(); } catch (e) { console.warn('[clear jingle]', e); }
+    }
+    if (!clearJingle) sfx('clear'); // ROM 0x86 goal + 0xB0 fanfare
     G.timeBonus = G.time * 10;
     G.score += G.timeBonus;
     G.action = 'run';
@@ -1521,6 +1742,7 @@ function onResize() {
   c.style.top = '0';
   cinematic.setSize(w, h);
   grotto.resize(w, h);
+  warpCave.resize(w, h);
   applyViewChrome(w, h, portTouch);
 }
 window.addEventListener('resize', onResize);
@@ -1618,7 +1840,7 @@ function frame(now) {
   if (gated) {
     const dt0 = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!warming) render(dt0, 0);
+    if (!warming && !window.__introHold) render(dt0, 0); // hidden behind the stage map: skip the idle render so the map gets the GPU
     return;
   }
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1637,8 +1859,13 @@ function frame(now) {
 function render(frameDt, alpha) {
   const dt = Math.min(frameDt, 0.04); // keeps Penta's squash spring stable on slow frames
   if (shopEl.fade) {
-    const a = shopFadeAlpha();
+    const a = G.warp || G.warpOut > 0 ? warpFadeAlpha() : shopFadeAlpha();
     shopEl.fade.style.opacity = a > 0.001 ? a.toFixed(3) : '0';
+  }
+  if (G.warp && G.warp.inside) {
+    renderWarp(dt);
+    updateHud();
+    return;
   }
   if (G.shop && G.shop.inside) {
     renderShop(dt);
@@ -1840,7 +2067,7 @@ window.__game = {
     G.god = god;
     if (keepItems) { G.items = { ...items }; G.fish = fish; }
     exitShopView();
-    if (AE && AE.ready) { try { AE.stopShop(0.03); } catch (e) { /* none */ } }
+    if (AE && AE.ready) { try { AE.stopShop(0.03); AE.stopWarp(0.03); AE.stopClear(0.03); } catch (e) { /* none */ } }
     G.s = G.prevS = track.sAtDist(d);
     G.speedVal = speedVal;
     G.x = G.prevX = x;
@@ -1875,6 +2102,17 @@ window.__game = {
     if (!S) return null;
     return { type: S.type, phase: S.phase, t: S.t, inside: S.inside, cursor: S.cursor, text: S.text, typed: S.typed, byeT: S.byeT, riseT: S.riseT, refuseT: S.refuseT, prices: SHOP_PRICES[S.type] };
   },
+  get warp() {
+    const W = G.warp;
+    return W ? { phase: W.phase, t: W.t, inside: W.inside, dist: W.dist, py: W.py, pz: W.pz, speed: W.speed, ladder: W.ladder, rise: W.rise } : null;
+  },
+  /** Test hook: jump straight into the WARP ice cave (as if Penta had fallen into the DIST 250 crevasse and pressed ↓). */
+  openWarpRoom() {
+    G.fallObj = null;
+    openWarp(null);
+    return true;
+  },
+  warpCave,
   get bullet() {
     return G.bullet ? { ...G.bullet } : null;
   },
@@ -1987,6 +2225,10 @@ async function warmUp(task, wantCinematic) {
   // barter grotto: IBL + shaders compiled now, so the first shop visit does not stutter
   try {
     grotto.buildEnv(renderer);
+    if (grotto.iceReady) await grotto.iceReady;
+    warpCave.buildEnv(grotto);
+    if (warpCave.iceReady) await warpCave.iceReady;
+    try { if (renderer.compileAsync) await renderer.compileAsync(warpCave.scene, warpCave.camera); else renderer.compile(warpCave.scene, warpCave.camera); } catch (e) { /* first visit compiles lazily */ }
     grotto.open({ type: 'good', owned: {}, prices: SHOP_PRICES.good, endLabel: tr('shop.endSign') });
     grotto.update(1 / 60);
     if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(grotto.scene, grotto.camera);
@@ -2029,6 +2271,14 @@ window.__boot = (async () => {
     await warmUp(shaders, wantCinematic);
     await loader.allDone();
     window.__gameReady = true;
+    // Start screen fades in as a complete picture: wait until the title has rendered a full frame
+    // (canvas stays hidden until loader.ready). Don't block forever if the title fails to load.
+    {
+      const t0 = performance.now();
+      while (!window.__titleReady && performance.now() - t0 < 8000) {
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+    }
     const source = await loader.showReady({ autostart });
     startGame(source);
   } catch (error) {

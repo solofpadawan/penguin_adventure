@@ -1,8 +1,21 @@
 # Saulo's Suno tracks. Ask before adding these binaries to the public repo.
 # The game falls back cleanly if they are missing: REALISTA uses ORIGINAL (PSG);
 # a missing invincibility track just skips the overlay (rainbow / warning blips /
-# stage BGM still work). They ARE included in the Saulo-PC deploy zip.
+# stage BGM still work); a missing stage-clear jingle uses the MSX fanfare;
+# a missing REALISTA shop track uses the PSG shop music. They ARE included in the Saulo-PC deploy zip.
 assets/audio/yellow_invincible.ogg
 assets/audio/yellow_invincible.mp3
 assets/audio/stage1_suno.ogg
 assets/audio/stage1_suno.mp3
+assets/audio/stage_clear_suno.ogg
+assets/audio/stage_clear_suno.mp3
+assets/audio/shop_suno.ogg
+assets/audio/shop_suno.mp3
+
+# Konami PSG capture of the title tune (never public)
+assets/audio/title_psg.ogg
+assets/audio/title_psg.mp3
+assets/audio/start_jingle_psg.ogg
+assets/audio/start_jingle_psg.mp3
+assets/audio/map_tune_psg.ogg
+assets/audio/map_tune_psg.mp3

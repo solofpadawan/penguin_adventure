@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { buildItem, animateItem, ITEM_IDS } from './ShopItems.js';
 import { ShopKeeper } from './ShopKeeper.js';
+import { loadIceMaps, iceMaterial } from './IceMaterial.js';
+import { makeShopLadder } from './Ladder.js';
 
 /*
  * ShopGrotto — the Stage 1 barter room (ROM rooms 3 and 4) as a compact 3D ice grotto with a locked mid-shot camera.
@@ -91,15 +93,40 @@ export class ShopGrotto {
     this.keeper.root.scale.setScalar(1.08); // a little behind the counter so the middle item does not sit on his chest
     this.scene.add(this.keeper.root);
     this.penta = null;
+    this.iceReady = loadIceMaps().then((maps) => this._applyIceMaps(maps)).catch((e) => console.warn('[shop ice]', e));
+  }
+
+  _applyIceMaps(maps) {
+    const ice = (opts) => iceMaterial(maps, opts);
+    if (this.floorMesh) this.floorMesh.material = ice({ color: 0xb9d0e0, rx: 6, ry: 6, roughness: 0.55, clearcoat: 0.14, envMapIntensity: 0.7 });
+    if (this.domeMesh) {
+      this.domeMesh.material = ice({ color: 0xc5d8ee, rx: 4, ry: 2, roughness: 0.4, clearcoat: 0.28, side: THREE.BackSide });
+    }
+    if (this.icicles) this.icicles.material = ice({ color: 0xd4e8fb, rx: 1.4, ry: 2.2, clearcoat: 0.5, roughness: 0.28 });
+    if (this.crystalMeshes) {
+      const a = ice({ color: 0xc8e6f8, rx: 1.6, ry: 1.6, clearcoat: 0.45, roughness: 0.3 });
+      const b = ice({ color: 0xd4d0f0, rx: 1.6, ry: 1.6, clearcoat: 0.45, roughness: 0.3 });
+      this.crystalMeshes.forEach((m, i) => { m.material = i & 1 ? b : a; });
+    }
+    if (this.holeRim) this.holeRim.material = ice({ color: 0xd4e8fb, rx: 1.2, ry: 1.2, roughness: 0.36 });
+    if (this.counterBody) this.counterBody.material = ice({ color: 0xd4e8fb, rx: 2.4, ry: 1.6, clearcoat: 0.4, roughness: 0.34 });
+    if (this.counterTop) this.counterTop.material = ice({ color: 0xdceefc, rx: 2.4, ry: 1.6, clearcoat: 0.42, roughness: 0.32 });
+    if (this.counterBase) this.counterBase.material = ice({ color: 0xd8eefc, rx: 2.4, ry: 1.2, roughness: 0.44, clearcoat: 0.28 });
+    if (this.pedestals) {
+      const ped = ice({ color: 0xd4e8fb, rx: 1.5, ry: 1.2, clearcoat: 0.4, roughness: 0.34 });
+      const cap = ice({ color: 0xdceefc, rx: 1.2, ry: 1.2, clearcoat: 0.4, roughness: 0.32 });
+      for (const p of this.pedestals) p.material = ped;
+      for (const c of this.caps) c.material = cap;
+    }
   }
 
   // ---------------------------------------------------------------- build
   _buildLights() {
     const S = this.scene;
-    this.hemi = new THREE.HemisphereLight(0xa8dcff, 0x1a2a48, 0.9);
+    this.hemi = new THREE.HemisphereLight(0xa8dcff, 0x1a2a48, 0.7);
     S.add(this.hemi);
     // cold daylight through the entrance hole in the ceiling (shadow caster)
-    const key = new THREE.DirectionalLight(0xe4f4ff, 1.9);
+    const key = new THREE.DirectionalLight(0xe4f4ff, 0.85);
     key.position.set(2.6, 9, 4.2);
     key.target.position.set(0, 0.6, -1.0);
     key.castShadow = true;
@@ -111,19 +138,19 @@ export class ShopGrotto {
     S.add(key, key.target);
     this.key = key;
     // warm fill that used to come from the hanging lantern (mesh removed; light stays in the same place)
-    this.lantern = new THREE.PointLight(0xffa24f, 9, 9, 1.6);
+    this.lantern = new THREE.PointLight(0xffa24f, 5.2, 9, 1.6);
     this.lantern.position.set(-1.45, 2.35, -1.9);
     S.add(this.lantern);
     // cool rim from the back wall (separates keeper and items from the ice)
-    const rim = new THREE.PointLight(0x5fb8ff, 14, 12, 1.4);
+    const rim = new THREE.PointLight(0x5fb8ff, 7.5, 12, 1.4);
     rim.position.set(0.5, 3.2, -5.2);
     S.add(rim);
     // ice glow under the counter
-    this.counterGlow = new THREE.PointLight(0x6fe0ff, 3.2, 4, 2);
+    this.counterGlow = new THREE.PointLight(0x6fe0ff, 0.7, 4, 2);
     this.counterGlow.position.set(0, 0.35, -0.2);
     S.add(this.counterGlow);
     // item spotlight follows the cursor
-    this.itemSpot = new THREE.SpotLight(0xfff6e0, 26, 6, 0.32, 0.6, 1.5);
+    this.itemSpot = new THREE.SpotLight(0xfff6e0, 14, 6, 0.32, 0.6, 1.5);
     this.itemSpot.position.set(0, 4.3, 0.4);
     S.add(this.itemSpot, this.itemSpot.target);
   }
@@ -154,6 +181,7 @@ export class ShopGrotto {
     const domeMesh = new THREE.Mesh(domeG, domeMat);
     domeMesh.receiveShadow = true;
     S.add(domeMesh);
+    this.domeMesh = domeMesh;
     // floor: packed snow / ice, slightly uneven, vertex-coloured
     const floor = new THREE.CircleGeometry(8.2, hi ? 96 : 48, 0, Math.PI * 2);
     floor.rotateX(-Math.PI / 2);
@@ -172,6 +200,7 @@ export class ShopGrotto {
     const floorMesh = new THREE.Mesh(floor, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0, envMapIntensity: 0.5 }));
     floorMesh.receiveShadow = true;
     S.add(floorMesh);
+    this.floorMesh = floorMesh;
     // icicles (instanced)
     const n = hi ? 90 : 40;
     const ic = new THREE.ConeGeometry(0.09, 1, 7);
@@ -192,6 +221,7 @@ export class ShopGrotto {
     }
     icicles.castShadow = false;
     S.add(icicles);
+    this.icicles = icicles;
     // crystal clusters glowing around the walls
     const crystalGeo = new THREE.OctahedronGeometry(1, 0);
     crystalGeo.scale(0.18, 1, 0.18);
@@ -200,11 +230,13 @@ export class ShopGrotto {
       new THREE.MeshPhysicalMaterial({ color: 0xc9b5ff, emissive: 0x7a52ff, emissiveIntensity: 0.7, roughness: 0.1, clearcoat: 1, transparent: true, opacity: 0.9 }),
     ];
     const spots = [[-4.6, -2.4], [-5.2, 0.6], [4.8, -2.0], [5.4, 0.9], [-2.6, -5.0], [2.9, -5.1], [-3.8, 2.9], [0.1, -5.7]];
+    this.crystalMeshes = [];
     for (const [x, z] of spots) {
       const g = new THREE.Group();
       const k = 3 + Math.floor(rand() * 4);
       for (let i = 0; i < k; i++) {
         const c = new THREE.Mesh(crystalGeo, cMats[(i + Math.round(x)) & 1 ? 1 : 0]);
+        this.crystalMeshes.push(c);
         const s = 0.35 + rand() * 0.6;
         c.scale.set(s, s * (0.8 + rand() * 0.9), s);
         c.position.set((rand() - 0.5) * 0.6, c.scale.y * 0.45, (rand() - 0.5) * 0.6);
@@ -225,6 +257,7 @@ export class ShopGrotto {
     const rimMesh = new THREE.Mesh(rimG, new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: 0.3 }));
     rimMesh.position.copy(hole.position);
     S.add(rimMesh);
+    this.holeRim = rimMesh;
     const shaftGeo = new THREE.CylinderGeometry(0.8, 1.35, 5.0, 32, 1, true);
     shaftGeo.translate(0, -2.5, 0);
     const shaftMat = new THREE.ShaderMaterial({
@@ -288,6 +321,7 @@ export class ShopGrotto {
     body.castShadow = true;
     body.receiveShadow = true;
     S.add(body);
+    this.counterBody = body;
     // frosted top slab
     const top = new THREE.Mesh(this._sector(C.ri - 0.02, C.ro + 0.05, C.a0 - 0.03, C.a1 + 0.03, 0.07, 0.025),
       new THREE.MeshPhysicalMaterial({ color: 0xeefaff, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2, sheen: 0.5, sheenColor: new THREE.Color(0xffffff) }));
@@ -295,11 +329,13 @@ export class ShopGrotto {
     top.castShadow = true;
     top.receiveShadow = true;
     S.add(top);
+    this.counterTop = top;
     // snow piled along the base
     const base = new THREE.Mesh(this._sector(C.ri, C.ro + 0.12, C.a0 - 0.05, C.a1 + 0.05, 0.06, 0.05), new THREE.MeshStandardMaterial({ color: 0xf1f9ff, roughness: 0.9 }));
     base.position.copy(COUNTER_POS);
     base.receiveShadow = true;
     S.add(base);
+    this.counterBase = base;
   }
 
   _plaqueTexture(price, state = 'price') {
@@ -348,6 +384,8 @@ export class ShopGrotto {
       cap.position.set(x, C.h + 0.25, z);
       cap.receiveShadow = true;
       S.add(cap);
+      (this.pedestals || (this.pedestals = [])).push(ped);
+      (this.caps || (this.caps = [])).push(cap);
       const holder = new THREE.Group();
       holder.position.set(x, C.h + 0.27, z);
       const model = buildItem(id, q);
@@ -369,44 +407,18 @@ export class ShopGrotto {
   }
 
   _buildLadder() {
-    const S = this.scene;
-    const g = new THREE.Group();
-    const wood = new THREE.MeshPhysicalMaterial({ color: 0xc9902f, roughness: 0.55, clearcoat: 0.3 });
-    const rope = new THREE.MeshStandardMaterial({ color: 0xe8d9b0, roughness: 0.95 });
-    const L = 5.1;
-    const rail = new THREE.CylinderGeometry(0.045, 0.05, L, 10);
-    rail.translate(0, L / 2, 0);
-    for (const sx of [-1, 1]) {
-      const r = new THREE.Mesh(rail, wood);
-      r.position.x = 0.27 * sx;
-      r.castShadow = true;
-      g.add(r);
-    }
-    const rung = new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8);
-    rung.rotateZ(Math.PI / 2);
-    const tie = new THREE.TorusGeometry(0.055, 0.014, 6, 12);
-    for (let y = 0.35; y < L - 0.1; y += 0.36) {
-      const r = new THREE.Mesh(rung, wood);
-      r.position.y = y;
-      r.castShadow = true;
-      g.add(r);
-      for (const sx of [-1, 1]) {
-        const t = new THREE.Mesh(tie, rope);
-        t.position.set(0.27 * sx, y, 0);
-        t.rotation.y = Math.PI / 2;
-        g.add(t);
-      }
-    }
+    const g = makeShopLadder();
     g.position.copy(LADDER_SPOT);
     g.rotation.set(-0.08, -0.5, 0.04);
-    S.add(g);
+    this.scene.add(g);
     this.ladder = g;
   }
 
   _buildEndSign() {
-    // SAIR/END is mounted on the ladder: centred between the rails, on a rung a little above mid-height,
-    // and parented so it stays aligned and parallel with the ladder. No separate post.
-    const RUNG_Y = 0.35 + 4 * 0.36; // 1.79 — the fifth rung
+    // SAIR/END is mounted on the ladder: centred between the rails, parented so it stays aligned
+    // and parallel with the ladder. No separate post. Lowered ~12% of the previous height off the
+    // ground (was 1.79 on the fifth rung) so it sits a bit lower, still readable next to the ladder.
+    const RUNG_Y = 0.35 + 3.4 * 0.36; // 1.574 — ~12% below the fifth rung (1.79)
     const face = [
       new THREE.MeshStandardMaterial({ color: 0x9ad8f5, roughness: 0.2 }), new THREE.MeshStandardMaterial({ color: 0x9ad8f5, roughness: 0.2 }),
       new THREE.MeshStandardMaterial({ color: 0xc9eeff, roughness: 0.2 }), new THREE.MeshStandardMaterial({ color: 0x9ad8f5, roughness: 0.2 }),
@@ -592,10 +604,10 @@ export class ShopGrotto {
     }
     sph.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     es.add(new THREE.Mesh(sph, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-    const hole = new THREE.Mesh(new THREE.CircleGeometry(2.2, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 7, 8) }));
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(2.2, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 2.3, 2.6) }));
     hole.position.set(2, 9, 4); hole.lookAt(0, 0, 0);
     es.add(hole);
-    const warm = new THREE.Mesh(new THREE.CircleGeometry(1.2, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.6, 1.0) }));
+    const warm = new THREE.Mesh(new THREE.CircleGeometry(1.2, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.2, 0.5) }));
     warm.position.set(-6, 3, -5); warm.lookAt(0, 0, 0);
     es.add(warm);
     const pm = new THREE.PMREMGenerator(renderer);
@@ -635,7 +647,7 @@ export class ShopGrotto {
     }
     fp.needsUpdate = true;
     // keep the hidden lantern light's flicker, so losing the mesh does not flatten the warm bounce
-    this.lantern.intensity = 9 * (0.92 + 0.08 * Math.sin(t * 13) * Math.sin(t * 7.1));
+    this.lantern.intensity = 5.2 * (0.92 + 0.08 * Math.sin(t * 13) * Math.sin(t * 7.1));
     // slot cabinet idle blink + slow reel drift
     this.bulbs.forEach((b, i) => { b.material.emissiveIntensity = ((Math.floor(t * 4) + i) % 2) ? 1.6 : 0.25; });
     this.reels.forEach((r, i) => { r.material.map.offset.y = (t * 0.03 * (i + 1)) % 1; });

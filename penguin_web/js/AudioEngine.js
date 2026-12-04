@@ -8,27 +8,33 @@
 //   AudioEngine.load(baseUrl?)  -> Promise
 //   AudioEngine.unlock()        -> Promise  (also called automatically)
 //   AudioEngine.play()          // start (or resume) from the beginning
+//   AudioEngine.resume()        // looping: restart from 0 (ROM 0x44). REALISTA one-shot: continue from
+//                               // the position saved by stop(); if the track already ended, stay silent.
 //   AudioEngine.playPower() / stopPower(fadeSec=0.25)  yellow-heart music (same in every mode; no-op if the files are missing)
-//   AudioEngine.playShop('good'|'grim') / stopShop(fadeSec)  barter-room music (ROM 0x6B / 0x6E PSG capture, all modes)
+//   AudioEngine.playShop('good'|'grim') / stopShop(fadeSec)  barter-room music
+//     REALISTA: Saulo's shop_suno one-shot (same track for good and grim). ORIGINAL/REMASTER: PSG 0x6B / 0x6E.
+//   AudioEngine.playWarp() / stopWarp(fadeSec)  WARP tunnel RUN music (VGMRips #18 'Warp Cave', PSG one-shot, every mode). Starts at land, after the 0x1F fall jingle.
+//   AudioEngine.playClear() / stopClear(fadeSec)  REALISTA goal jingle (one-shot). Returns false to fall back to sfx('clear').
 //   AudioEngine.setTrack('psg'|'fm'|'suno')
 //   AudioEngine.setMuted(boolean)
 //   AudioEngine.toggleMuted()
 //   AudioEngine.stop()
 //   AudioEngine.seek(seconds)
 //   AudioEngine.position()      // current musical time in seconds
-//   getters: ready, track, muted, playing, loopStart, loopEnd
+//   getters: ready, track, muted, playing, ended, loopStart, loopEnd
 //
-// Default track is 'suno' (REALISTA), persisted as 'penguin-audio-track-v2'.
+// Default track is 'fm' (REMASTER) when no preference is saved, persisted as 'penguin-audio-track-v3'
+// (a new key, so players who still had v2 — often the previous ORIGINAL default — also get REMASTER once).
 // 'fm' (REMASTER) is the Mega Drive YM2612 + SN76489 version (synth lead, alg 5); it shares the PSG loop (22.4 s -> 71.967 s).
 // A saved 'remaster' maps to 'fm'; a saved 'mod' (old tracker version) falls back to 'suno'.
 // Mute persisted as 'penguin-audio-muted'.
 
 (function (global) {
   const DEFAULT_MANIFEST = 'assets/audio/manifest.json';
-  const STORAGE_TRACK = 'penguin-audio-track-v2';
+  const STORAGE_TRACK = 'penguin-audio-track-v3';
   const TRACKS = ['psg', 'fm', 'suno'];
   const ALIASES = { original: 'psg', psg: 'psg', remaster: 'fm', fm: 'fm', ym2612: 'fm', megadrive: 'fm', mod: 'suno', realista: 'suno', realistic: 'suno', suno: 'suno' };
-  const normTrack = (m) => ALIASES[String(m || '').toLowerCase()] || (TRACKS.includes(m) ? m : 'suno');
+  const normTrack = (m) => ALIASES[String(m || '').toLowerCase()] || (TRACKS.includes(m) ? m : 'fm');
   const STORAGE_MUTED = 'penguin-audio-muted';
   const XFADE = 0.04; // 40 ms instant-but-smooth switch
   const EXPECTED_RATES = [44100];
@@ -67,16 +73,27 @@
     powerSource: null,
     powerGain: null,
     powerPlaying: false,
-    shopBufs: { good: null, grim: null }, // ROM 0x6B / 0x6E barter-room music (PSG capture, same in every mode)
-    shopMeta: { good: null, grim: null },
+    shopBufs: { good: null, grim: null, suno: null }, // PSG 0x6B / 0x6E, plus Saulo REALISTA one-shot
+    shopMeta: { good: null, grim: null, suno: null },
+    clearBuf: null,       // REALISTA stage-clear jingle (one-shot)
+    clearSource: null,
+    clearGain: null,
     shopSource: null,
     shopGain: null,
+    warpBuf: null,        // VGMRips #18 Warp Cave (PSG one-shot, every music mode)
+    warpMeta: null,
+    warpSource: null,
+    warpGain: null,
     manifest: null,
+    cues: {},
+    titleBufs: { psg: null, fm: null },
+    titleMeta: { psg: null, fm: null },
     loopStart: 22.4,
     loopEnd: 71.9666666667,
-    track: normTrack(stored(STORAGE_TRACK, 'suno')),
+    track: normTrack(stored(STORAGE_TRACK, 'fm')),
     muted: stored(STORAGE_MUTED, '0') === '1',
     playing: false,
+    ended: false, // one-shot (REALISTA) reached the end; resume() must not restart it
     // timing: origin is ctx.currentTime when the current source started,
     // offset is the musical position at that moment.
     startedAt: 0,
@@ -230,6 +247,65 @@
     return out;
   }
 
+  function titleKind() {
+    return (state.track === 'fm' && state.titleBufs.fm) ? 'fm' : 'psg';
+  }
+  function titleBufForTrack() {
+    return state.titleBufs[titleKind()] || state.titleBufs.psg || state.titleBufs.fm || null;
+  }
+  function titleMetaForTrack() {
+    return state.titleMeta[titleKind()] || state.titleMeta.psg || {};
+  }
+  function syncTitleBuf() {
+    state.titleBuf = titleBufForTrack();
+    return state.titleBuf;
+  }
+
+  /** Title-screen music. ORIGINAL/REALISTA: MSX PSG one-shot. REMASTER: Solar Beard title track, looping. Standalone, so the start splash can have it ready long before the big stage tracks decode. */
+  function loadTitle(opts, man) {
+    if (state.titlePromise) return state.titlePromise;
+    opts = opts || {};
+    state.titlePromise = (async () => {
+      const c = ctx();
+      const base = opts.base || (global.location ? global.location.href : '');
+      if (!man) {
+        const manUrl = opts.manifest || resolveUrl(base, DEFAULT_MANIFEST);
+        const res = await fetch(cacheBust(manUrl), { cache: 'force-cache' });
+        if (!res.ok) return;
+        man = await res.json();
+      }
+      // start jingle + stage-map tune (PSG one-shots, same mechanism as the title tune)
+      for (const key of ['startJingle', 'mapTune']) {
+        const m = man[key];
+        if (!m) continue;
+        fetchBuffer(c, [m.ogg && resolveUrl(base, m.ogg), m.mp3 && resolveUrl(base, m.mp3)].filter(Boolean), 0)
+          .then((b) => { state.cues[key] = { buf: b, src: null, gain: null }; })
+          .catch((e) => console.warn('[audio] cue missing', key, e));
+      }
+      const tt = man.title;
+      if (!tt) return;
+      const loadOne = async (slot, spec, fallbackLoop) => {
+        if (!spec) return;
+        const urls = [spec.ogg && resolveUrl(base, spec.ogg), spec.mp3 && resolveUrl(base, spec.mp3)].filter(Boolean);
+        if (!urls.length) return;
+        try {
+          state.titleBufs[slot] = await fetchBuffer(c, urls, 0);
+          const loop = spec.loop != null ? !!spec.loop : fallbackLoop;
+          const end = spec.loopEndSec != null ? spec.loopEndSec : (state.titleBufs[slot] && state.titleBufs[slot].duration);
+          state.titleMeta[slot] = { loop, loopStart: spec.loopStartSec || 0, loopEnd: end };
+        } catch (e) {
+          console.warn('[audio] title music missing', slot, e);
+        }
+      };
+      await Promise.all([
+        loadOne('psg', tt, false),
+        loadOne('fm', tt.fm, true),
+      ]);
+      syncTitleBuf();
+    })();
+    return state.titlePromise;
+  }
+
   async function load(opts) {
     if (state.ready) return state;
     if (state.loading) return state.loading;
@@ -243,6 +319,7 @@
       if (!res.ok) throw new Error('Audio manifest missing: ' + manUrl);
       const man = await res.json();
       state.manifest = man;
+      loadTitle(opts, man);
       const s1 = man.stage1 || {};
       state.loopStart = s1.loopStartSec;
       state.loopEnd = s1.loopEndSec;
@@ -291,8 +368,8 @@
       } else {
         state.loops.suno = null;
       }
-      // If the preferred track (default REALISTA / suno) is missing, fall through to FM then PSG.
-      if (!state.buffers[state.track]) state.track = suno ? 'suno' : (fm ? 'fm' : (psg ? 'psg' : 'suno'));
+      // If the preferred track is missing, fall through ORIGINAL → REMASTER → REALISTA.
+      if (!state.buffers[state.track]) state.track = psg ? 'psg' : (fm ? 'fm' : (suno ? 'suno' : 'psg'));
       // Yellow-heart invincibility music (same track in every mode). Missing files are a no-op
       // so a checkout without the gitignored binaries still runs.
       const yi = man.yellowInvincible || {};
@@ -314,9 +391,9 @@
         state.powerBuf = null;
         state.powerMeta = null;
       }
-      // Barter-room music (ROM 0x6B good / 0x6E grim). Optional: a missing file keeps the shop quiet.
+      // Barter-room music: ROM 0x6B / 0x6E (PSG, looping) and optional Saulo REALISTA one-shot (shop.suno).
       const sh = man.shop || {};
-      await Promise.all(['good', 'grim'].map(async (k) => {
+      await Promise.all(['good', 'grim', 'suno'].map(async (k) => {
         const meta = sh[k];
         if (!meta) return;
         try {
@@ -326,6 +403,26 @@
           console.warn('[audio] shop music missing', k, e);
         }
       }));
+      // WARP ice-cave music: official PSG 'Warp Cave' (one-shot). Same file in every music mode.
+      const wc = man.warpCave || {};
+      try {
+        const urls = [wc.ogg && resolveUrl(base, wc.ogg), wc.mp3 && resolveUrl(base, wc.mp3)].filter(Boolean);
+        state.warpBuf = urls.length ? await fetchBuffer(c, urls, wc.totalSamples || 0) : null;
+        state.warpMeta = wc;
+      } catch (e) {
+        console.warn('[audio] warp cave music missing', e);
+        state.warpBuf = null;
+        state.warpMeta = null;
+      }
+      // REALISTA stage-clear jingle. Optional: missing files fall back to the MSX sfx('clear') fanfare.
+      const sc = (man.stageClear && (man.stageClear.suno || man.stageClear)) || {};
+      try {
+        const urls = [sc.ogg && resolveUrl(base, sc.ogg), sc.mp3 && resolveUrl(base, sc.mp3)].filter(Boolean);
+        state.clearBuf = urls.length ? await fetchBuffer(c, urls, sc.totalSamples || 0) : null;
+      } catch (e) {
+        console.warn('[audio] stage-clear jingle missing — will use the MSX fanfare', e);
+        state.clearBuf = null;
+      }
       state.ready = true;
       emit('ready', api);
       return state;
@@ -394,6 +491,8 @@
     // One-shot already finished (e.g. switched back to REALISTA after the track ended).
     if (once && pos >= (L.end || buf.duration) - 1e-4) {
       state.playing = false;
+      state.ended = true;
+      state.startOffset = L.end || buf.duration;
       return;
     }
     const g = c.createGain();
@@ -414,7 +513,11 @@
     src.onended = function () {
       if (state.source === src) {
         state.source = null;
-        if (once) state.playing = false;
+        if (once) {
+          state.playing = false;
+          state.ended = true;
+          state.startOffset = L.end || buf.duration;
+        }
       }
     };
   }
@@ -424,11 +527,32 @@
     unlock();
     const t = c.currentTime;
     const pos = from != null ? from : 0;
+    state.ended = false;
     stopSource(t, 0);
     startSource(state.track, pos, t, 0);
     // One-shot REALISTA: startSource may refuse a position past the end and leave no source.
     state.playing = !!state.source;
     return unlock();
+  }
+
+  /** Restore stage music after a shop / warp room.
+   *  Looping tracks (ORIGINAL / REMASTER) restart from 0, like ROM 0x44.
+   *  REALISTA one-shot continues from the position stop() saved; if it already ended, stays silent. */
+  function resume() {
+    const L = loopOf();
+    if (L.once) {
+      if (state.ended) return false;
+      const end = L.end || 0;
+      const pos = position();
+      if (pos >= end - 1e-4) {
+        state.ended = true;
+        return false;
+      }
+      if (!state.playing) play(pos);
+      return !!state.playing;
+    }
+    play(0);
+    return !!state.playing;
   }
 
   function stop() {
@@ -466,6 +590,7 @@
       stopSource(t, XFADE);
       startSource(next, pos, t, XFADE);
     }
+    if (state.titleSource && !state.titleStopped) retuneTitle();
     emit('track', next);
     return next;
   }
@@ -526,9 +651,10 @@
     stopPowerSource(state.ctx.currentTime, sec);
   }
 
-  /** Barter-room music: intro once, then loops loopStartSec..loopEndSec (register-exact repeat in the ROM capture). */
+  /** Barter-room music. REALISTA uses Saulo's one-shot (same track for good and grim); otherwise the PSG capture loops. */
   function playShop(kind) {
-    const buf = state.shopBufs[kind];
+    const useSuno = state.track === 'suno' && state.shopBufs.suno;
+    const buf = useSuno ? state.shopBufs.suno : state.shopBufs[kind];
     if (!buf) return false;
     const c = ctx();
     unlock();
@@ -536,11 +662,14 @@
     stopShop(0.03);
     const src = c.createBufferSource();
     src.buffer = buf;
-    const meta = state.shopMeta[kind] || {};
-    if (meta.loopEndSec) {
+    const meta = (useSuno ? state.shopMeta.suno : state.shopMeta[kind]) || {};
+    const once = useSuno || meta.loop === false;
+    if (!once && meta.loopEndSec) {
       src.loop = true;
       src.loopStart = meta.loopStartSec || 0;
       src.loopEnd = Math.min(meta.loopEndSec, buf.duration);
+    } else {
+      src.loop = false;
     }
     const g = c.createGain();
     g.gain.setValueAtTime(0.85, t);
@@ -551,6 +680,136 @@
     state.shopGain = g;
     src.onended = () => { if (state.shopSource === src) { state.shopSource = null; state.shopGain = null; } };
     return true;
+  }
+
+  /** Title-screen tune (ORIGINAL/REALISTA: PSG one-shot; REMASTER: looping title_fm). Needs an unlocked context. */
+  function playTitle() {
+    const buf = syncTitleBuf();
+    if (!buf || state.titleSource) return !!state.titleSource;
+    const c = ctx();
+    if (c.state !== 'running') { unlock(); return false; }
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const meta = titleMetaForTrack();
+    if (meta && meta.loop) {
+      src.loop = true;
+      src.loopStart = meta.loopStart || 0;
+      src.loopEnd = Math.min(meta.loopEnd || buf.duration, buf.duration);
+    } else {
+      src.loop = false;
+    }
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.85, t);
+    src.connect(g);
+    g.connect(state.muteGain);
+    src.start(t + 0.03);
+    state.titleSource = src;
+    state.titleGain = g;
+    src.onended = () => { if (state.titleSource === src) { state.titleSource = null; state.titleGain = null; } };
+    return true;
+  }
+
+  /** Swap the playing title tune after a track change, without marking the title as dismissed. */
+  function retuneTitle() {
+    if (!state.titleSource || state.titleStopped || !state.ctx) return;
+    const src = state.titleSource, g = state.titleGain;
+    const t = state.ctx.currentTime;
+    try {
+      if (g) {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(g.gain.value, t);
+        g.gain.linearRampToValueAtTime(0, t + 0.04);
+      }
+      src.stop(t + 0.06);
+    } catch (e) { /* already stopped */ }
+    state.titleSource = null;
+    state.titleGain = null;
+    playTitle();
+  }
+
+  /** One-shot PSG cues ('startJingle', 'mapTune'): returns the duration in seconds when it started, else 0. */
+  function playCue(name) {
+    const q = state.cues[name];
+    if (!q || !q.buf) return 0;
+    const c = ctx();
+    if (c.state !== 'running') { unlock(); return 0; }
+    stopCue(name, 0.02);
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = q.buf;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.85, t);
+    src.connect(g);
+    g.connect(state.muteGain);
+    src.start(t + 0.02);
+    q.src = src; q.gain = g;
+    src.onended = () => { if (q.src === src) { q.src = null; q.gain = null; } };
+    return q.buf.duration;
+  }
+
+  function stopCue(name, fade) {
+    const q = state.cues[name];
+    if (!q || !q.src || !state.ctx) return;
+    const t = state.ctx.currentTime, sec = fade == null ? 0.2 : Math.max(0, fade);
+    try {
+      q.gain.gain.cancelScheduledValues(t);
+      q.gain.gain.setValueAtTime(q.gain.gain.value, t);
+      q.gain.gain.linearRampToValueAtTime(0, t + sec);
+      q.src.stop(t + sec + 0.02);
+    } catch (e) { /* already stopped */ }
+    q.src = null; q.gain = null;
+  }
+
+  function stopTitle(fade) {
+    const src = state.titleSource, g = state.titleGain;
+    state.titleStopped = true;
+    if (!src || !state.ctx) return;
+    const t = state.ctx.currentTime, sec = fade == null ? 0.25 : Math.max(0, fade);
+    try {
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(g.gain.value, t);
+      g.gain.linearRampToValueAtTime(0, t + sec);
+      src.stop(t + sec + 0.02);
+    } catch (e) { /* already stopped */ }
+    state.titleSource = null;
+    state.titleGain = null;
+  }
+
+
+  /** WARP ice-cave BGM (VGMRips #18 'Warp Cave'). One-shot PSG, used in ORIGINAL / REMASTER / REALISTA. */
+  function playWarp() {
+    if (!state.warpBuf) return false;
+    const c = ctx();
+    unlock();
+    const t = c.currentTime;
+    stopWarp(0.03);
+    const src = c.createBufferSource();
+    src.buffer = state.warpBuf;
+    src.loop = false;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.85, t);
+    src.connect(g);
+    g.connect(state.muteGain);
+    src.start(t);
+    state.warpSource = src;
+    state.warpGain = g;
+    src.onended = () => { if (state.warpSource === src) { state.warpSource = null; state.warpGain = null; } };
+    return true;
+  }
+
+  function stopWarp(fade) {
+    const src = state.warpSource, g = state.warpGain;
+    if (!src || !state.ctx) return;
+    const t = state.ctx.currentTime, sec = fade == null ? 0.1 : Math.max(0, fade);
+    try {
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(g.gain.value, t);
+      g.gain.linearRampToValueAtTime(0, t + sec);
+      src.stop(t + sec + 0.02);
+    } catch (e) { /* already stopped */ }
+    state.warpSource = null;
+    state.warpGain = null;
   }
 
   function stopShop(fade) {
@@ -565,6 +824,43 @@
     } catch (e) { /* already stopped */ }
     state.shopSource = null;
     state.shopGain = null;
+  }
+
+  /** REALISTA goal jingle (one-shot). Returns false when the files are missing or the mode is ORIGINAL/REMASTER. */
+  function playClear() {
+    if (state.track !== 'suno' || !state.clearBuf) return false;
+    const c = ctx();
+    unlock();
+    const t = c.currentTime;
+    stopClear(0);
+    const src = c.createBufferSource();
+    src.buffer = state.clearBuf;
+    src.loop = false;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.9, t);
+    src.connect(g);
+    g.connect(state.muteGain);
+    src.start(t);
+    state.clearSource = src;
+    state.clearGain = g;
+    src.onended = () => { if (state.clearSource === src) { state.clearSource = null; state.clearGain = null; } };
+    return true;
+  }
+
+  function stopClear(fade) {
+    const src = state.clearSource, g = state.clearGain;
+    if (!src || !state.ctx) return;
+    const t = state.ctx.currentTime, sec = fade == null ? 0.08 : Math.max(0, fade);
+    try {
+      if (g) {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(g.gain.value, t);
+        g.gain.linearRampToValueAtTime(0, t + sec);
+      }
+      src.stop(t + sec + 0.02);
+    } catch (e) { /* already stopped */ }
+    state.clearSource = null;
+    state.clearGain = null;
   }
 
   function setMuted(m) {
@@ -582,10 +878,22 @@
   }
 
   const api = {
-    load, unlock, play, stop, seek, setTrack, setMuted,
-    playPower, stopPower, playShop, stopShop,
-    get shopReady() { return { good: !!state.shopBufs.good, grim: !!state.shopBufs.grim }; },
+    load, unlock, play, resume, stop, seek, setTrack, setMuted,
+    loadTitle, playTitle, stopTitle, playCue, stopCue,
+    cueDuration(name) { const q = state.cues[name]; return q && q.buf ? q.buf.duration : 0; }, playPower, stopPower, playShop, stopShop, playWarp, stopWarp, playClear, stopClear,
+    get shopReady() { return { good: !!state.shopBufs.good, grim: !!state.shopBufs.grim, suno: !!state.shopBufs.suno }; },
     get shopPlaying() { return !!state.shopSource; },
+    get warpReady() { return !!state.warpBuf; },
+    get warpPlaying() { return !!state.warpSource; },
+    get shopKind() { return state.shopSource ? (state.track === 'suno' && state.shopBufs.suno ? 'suno' : null) : null; },
+    get titleReady() { return !!titleBufForTrack(); },
+    get titleKind() { return titleBufForTrack() ? titleKind() : null; },
+    get titleDuration() { const b = titleBufForTrack(); return b ? b.duration : 0; },
+    get titlePlaying() { return !!state.titleSource; },
+    get titleStopped() { return !!state.titleStopped; },
+    get unlocked() { return !!state.ctx && state.ctx.state === 'running'; },
+    get clearReady() { return !!state.clearBuf; },
+    get clearPlaying() { return !!state.clearSource; },
     toggleMuted() { return setMuted(!state.muted); },
     toggleTrack() {
       const avail = TRACKS.filter(trackLoaded);
@@ -606,6 +914,7 @@
     get mode() { return state.track; },
     get muted() { return state.muted; },
     get playing() { return state.playing; },
+    get ended() { return !!state.ended; },
     get powerReady() { return !!state.powerBuf; },
     get powerPlaying() { return !!state.powerPlaying; },
     get loopStart() { return loopOf().start; },
@@ -617,7 +926,7 @@
     labels: {
       psg: { id: 'psg', caption: 'ORIGINAL', title: 'Música original do MSX (PSG)', caption_en: 'ORIGINAL', title_en: 'Original MSX music (PSG)' },
       fm: { id: 'fm', caption: 'REMASTER', title: 'Remaster FM estilo Mega Drive (YM2612)', caption_en: 'REMASTER', title_en: 'Remastered FM music, Mega Drive style (YM2612)' },
-      suno: { id: 'suno', caption: 'REALISTA', title: 'Música realista — Run With Me (Suno)', caption_en: 'REALISTIC', title_en: 'Realistic music — Run With Me (Suno)' },
+      suno: { id: 'suno', caption: 'REALISTA', title: 'Música realista — Forest Path', caption_en: 'REALISTIC', title_en: 'Realistic music — Forest Path' },
       group: 'MÚSICA',
       group_en: 'MUSIC',
     },

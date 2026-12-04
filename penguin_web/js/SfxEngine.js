@@ -10,15 +10,15 @@
  *   SfxEngine.unlock()
  *   SfxEngine.play(name, { gain })            jump · stumble · fall · fish · capsule · capsule_cycle · time_low ·
  *                                              clear · time_over · warp · shop · yellow_pick · yellow_warn · cyan_land · green ·
- *                                              shop_enter · shop_cursor · shop_buy · shop_refuse · shop_exit_good/grim · shop_climb · gun · bell  (climb reuses 'jump', like the ROM; yellow invincibility music lives in AudioEngine.playPower)
+ *                                              shop_enter · shop_fall · warp_fall · warp_ladder · warp_grab · shop_cursor · shop_buy · shop_refuse · shop_exit_good/grim · shop_climb · gun · bell  (climb reuses 'jump', like the ROM; yellow invincibility music lives in AudioEngine.playPower)
  *   SfxEngine.stopAll() · setMuted(b) · muted · ready · names · log (last plays, for tests)
  */
 const NAMES = ['jump', 'stumble', 'fall', 'fish', 'capsule', 'capsule_cycle', 'time_low', 'clear', 'time_over', 'warp', 'shop', 'yellow_pick', 'yellow_warn', 'cyan_land', 'green',
-  'shop_enter', 'shop_cursor', 'shop_buy', 'shop_refuse', 'shop_exit_good', 'shop_exit_grim', 'shop_climb', 'gun', 'bell'];
+  'shop_enter', 'shop_fall', 'warp_fall', 'warp_ladder', 'warp_grab', 'shop_cursor', 'shop_buy', 'shop_refuse', 'shop_exit_good', 'shop_exit_grim', 'shop_climb', 'gun', 'bell'];
 // MSX balance: effects replace one of the three PSG voices, so they sit a bit above the music; jingles play alone.
 const GAIN = { jump: 0.62, stumble: 0.6, fall: 0.66, fish: 0.66, capsule: 0.66, capsule_cycle: 0.5, time_low: 0.55, clear: 0.8, time_over: 0.8, warp: 0.8, shop: 0.7, yellow_pick: 0.66, yellow_warn: 0.55, cyan_land: 0.7, green: 0.66,
-  shop_enter: 0.75, shop_cursor: 0.55, shop_buy: 0.66, shop_refuse: 0.66, shop_exit_good: 0.75, shop_exit_grim: 0.75, shop_climb: 0.66, gun: 0.62, bell: 0.7 };
-const EXCLUSIVE = new Set(['clear', 'time_over', 'warp', 'shop', 'shop_enter', 'shop_exit_good', 'shop_exit_grim']); // jingles stop every other effect
+  shop_enter: 0.75, shop_fall: 0.66, warp_fall: 0.66, warp_ladder: 0.75, warp_grab: 0.75, shop_cursor: 0.55, shop_buy: 0.66, shop_refuse: 0.66, shop_exit_good: 0.75, shop_exit_grim: 0.75, shop_climb: 0.66, gun: 0.62, bell: 0.7 };
+const EXCLUSIVE = new Set(['clear', 'time_over', 'warp', 'shop', 'shop_enter', 'shop_exit_good', 'shop_exit_grim', 'warp_ladder']); // jingles stop every other effect
 
 const state = { ctx: null, out: null, buffers: {}, ready: false, loading: null, muted: false, voices: new Map(), log: [], seq: 0 };
 
@@ -49,7 +49,12 @@ async function load(onProgress) {
     let done = 0;
     await Promise.all(
       NAMES.map(async (name) => {
-        const res = await fetch(new URL(`../assets/sfx/${name}.wav`, import.meta.url).href, { cache: 'force-cache' });
+        // Version the URL from the build meta so an updated wav (e.g. warp_ladder with the mid-phrase muted)
+        // is not kept forever by force-cache — import.meta.url's ?v= does not carry over to the asset path.
+        const url = new URL(`../assets/sfx/${name}.wav`, import.meta.url);
+        const build = (document.querySelector('meta[name="build"]') || {}).content;
+        if (build) url.searchParams.set('v', build);
+        const res = await fetch(url.href, { cache: 'force-cache' });
         if (!res.ok) throw new Error(`sfx ${name}: HTTP ${res.status}`);
         const raw = await res.arrayBuffer();
         state.buffers[name] = await new Promise((ok, no) => {
@@ -76,12 +81,18 @@ function unlock() {
   return Promise.resolve();
 }
 
-function stop(name, at) {
+function stop(name, at, { immediate = false } = {}) {
   const v = state.voices.get(name);
   if (!v) return;
   try {
-    v.g.gain.setTargetAtTime(0, at, 0.006);
-    v.src.stop(at + 0.03);
+    if (immediate) {
+      v.g.gain.cancelScheduledValues(at);
+      v.g.gain.setValueAtTime(0, at);
+      v.src.stop(at);
+    } else {
+      v.g.gain.setTargetAtTime(0, at, 0.006);
+      v.src.stop(at + 0.03);
+    }
   } catch (e) {
     /* already stopped */
   }
@@ -94,8 +105,8 @@ function stopAll() {
   for (const name of [...state.voices.keys()]) stop(name, t);
 }
 
-function play(name, { gain = 1 } = {}) {
-  const entry = { seq: ++state.seq, name, t: performance.now(), played: false, muted: state.muted };
+function play(name, { gain = 1, maxSec } = {}) {
+  const entry = { seq: ++state.seq, name, t: performance.now(), played: false, muted: state.muted, maxSec: maxSec ?? null };
   state.log.push(entry);
   if (state.log.length > 64) state.log.shift();
   const buf = state.buffers[name];
@@ -110,6 +121,11 @@ function play(name, { gain = 1 } = {}) {
   g.gain.value = (GAIN[name] ?? 0.6) * gain;
   src.connect(g).connect(state.out);
   src.start(t);
+  // Cut a cue before a later baked segment (e.g. shop_enter's 0x1F at 1.60 s).
+  if (maxSec > 0) {
+    try { src.stop(t + maxSec); } catch (e) { /* already stopped */ }
+    entry.stopAt = t + maxSec;
+  }
   const v = { src, g };
   state.voices.set(name, v);
   src.onended = () => {
@@ -129,7 +145,7 @@ export const SfxEngine = {
   load,
   unlock,
   play,
-  stop: (name) => state.ctx && stop(name, state.ctx.currentTime),
+  stop: (name, opts) => state.ctx && stop(name, state.ctx.currentTime, opts),
   stopAll,
   setMuted,
   names: NAMES,

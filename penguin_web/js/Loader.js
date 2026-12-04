@@ -1,7 +1,7 @@
 /*
  * PAM-9 — startup loader (King's Valley 2 web-remaster style).
  *
- * Real progress of every component, then a "press any key / gamepad button / click" gate.
+ * Real progress of every component, then a start gate: Space, Xbox X (buttons[2]), or a touch on a touch device.
  * Tasks are rows in #loader-list; each has a weight that feeds the global bar.
  *
  * Hook for other modules (e.g. the upcoming js/AudioEngine.js, PAM-10):
@@ -10,7 +10,7 @@
  *   t.progress(0.5); ... t.done();                  // or: loader.track('audio', label, promise, weight)
  * Register BEFORE the boot seals the list (synchronously while main.js / AudioEngine.js are imported);
  * the gate only opens once every registered task is done.
- *   loader.onStart((source) => audioCtx.resume());   // runs inside the start key/click/tap gesture
+ *   loader.onStart((source) => audioCtx.resume());   // runs inside the start Space / pad X / touch gesture
  */
 
 class Task {
@@ -154,12 +154,15 @@ class Loader {
   }
 
   /** Run cb(source) inside the player's start gesture (e.g. AudioContext.resume()). */
+  /** fn(source) runs synchronously inside the start gesture; the game starts when the promise it returns settles. */
+  beforeStart(fn) { this._pre = fn; }
+
   onStart(cb) {
     if (this.started) cb('late');
     else this._startCbs.push(cb);
   }
 
-  /** Everything loaded + compiled: show 100% and the press-any-key prompt; resolve on the player's input. */
+  /** Everything loaded + compiled: show 100% and the PUSH SPACE prompt; resolve on Space, pad X, or touch. */
   showReady({ autostart = false } = {}) {
     this.ready = true;
     this._paintTotal();
@@ -168,6 +171,19 @@ class Loader {
     if (this.el.status) this.el.status.textContent = `Tudo pronto em ${secs} s — ${this.tasks.size} componentes carregados.`;
     return new Promise((resolve) => {
       const go = (source) => {
+        if (this.started || this._pending) return;
+        if (this._pre) {
+          // start gesture accepted: run the intro sequence (blink + jingle + stage map) first, then really start
+          this._pending = true;
+          cleanup();
+          let p;
+          try { p = this._pre(source); } catch (e) { console.error(e); }
+          Promise.resolve(p).catch((e) => console.error(e)).then(() => realGo(source));
+          return;
+        }
+        realGo(source);
+      };
+      const realGo = (source) => {
         if (this.started) return;
         this.started = true;
         cleanup();
@@ -186,13 +202,22 @@ class Loader {
       };
       this.startNow = go;
       const onKey = (e) => {
+        if (window.__splashOn) return;
         if (e.repeat) return;
-        if (['Tab', 'F5', 'F11', 'F12', 'Meta', 'Alt', 'Control', 'Shift'].includes(e.key)) return;
+        // title starts only with Space (not Enter, not a click, not other keys)
+        if (e.code !== 'Space' && e.key !== ' ' && e.key !== 'Spacebar') return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
         e.preventDefault();
         go('keyboard');
       };
       const onPointer = (e) => {
+        if (window.__splashOn) return;
         if (e.target && e.target.closest && e.target.closest('#bar')) return; // bottom bar never starts the game
+        // mouse (and pen on a fine pointer) must not start; touch, or any pointer on a coarse/touch device, may
+        const touchish = e.pointerType === 'touch' || !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+        if (!touchish) return;
+        if (e.cancelable) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
         go('pointer');
       };
       let raf = 0;
@@ -202,11 +227,12 @@ class Loader {
         const pads = navigator.getGamepads ? navigator.getGamepads() : [];
         for (const pad of pads) {
           if (!pad) continue;
-          const pressedNow = pad.buttons.some((b) => b.pressed || b.value > 0.5);
+          // Xbox X / Standard Gamepad buttons[2], rising edge only (ignore a button already held when the pad appears)
+          const b = pad.buttons[2];
+          const pressedNow = !!(b && (b.pressed || b.value > 0.5));
           const was = known.get(pad.index);
           known.set(pad.index, pressedNow);
-          // ignore buttons already held when the pad was first seen (no accidental start)
-          if (was === false && pressedNow) go(`gamepad:${pad.id}`);
+          if (was === false && pressedNow && !window.__splashOn) go(`gamepad:${pad.id}`);
         }
       };
       const cleanup = () => {

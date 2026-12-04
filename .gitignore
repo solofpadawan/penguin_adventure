@@ -48,3 +48,21 @@ statue_saulo_v2.glb
 statue_saulo.spz
 stage1_music_saulo.mp3
 yellow_invincible_saulo.mp3
+
+# Remaining REALISTA / Suno tracks (same policy as stage1_suno / yellow_invincible)
+shop_suno.ogg
+shop_suno.mp3
+stage_clear_suno.ogg
+stage_clear_suno.mp3
+
+# MSX ROM dumps — never commit the original Konami ROM or copies
+*.rom
+*.ROM
+*.dsk
+rom/
+roms/
+
+# Local research, captures, incoming zips and deploy archives
+work/
+gh_export/
+*.zip
